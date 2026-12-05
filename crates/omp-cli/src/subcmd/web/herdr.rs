@@ -140,8 +140,7 @@ impl Roster {
                 resume_sources
                     .get(Path::new(&row.cwd))
                     .and_then(|candidates| select_resume_source(candidates, &row.title))
-                    .map(|source| source.path.clone())
-                    .unwrap_or_else(|| declared.clone())
+                    .map_or_else(|| declared.clone(), |source| source.path.clone())
             };
             if path != declared {
                 // History and the selected panel must follow the journal that
@@ -162,7 +161,7 @@ impl Roster {
                 .filter(|(len, mtime, _)| (*len, *mtime) == stamp)
             {
                 if let Some(model) = model {
-                    row.model = model.clone();
+                    row.model.clone_from(model);
                 }
                 continue;
             }
@@ -173,7 +172,7 @@ impl Roster {
                 .and_then(Result::ok)
                 .and_then(|page| page.model);
             if let Some(model) = &model {
-                row.model = model.clone();
+                row.model.clone_from(model);
             }
             cache.insert(path, (stamp.0, stamp.1, model));
         }
@@ -201,21 +200,21 @@ impl Roster {
             .map_err(|_| HistoryError::Unavailable)?;
         let stamp = (meta.len(), meta.modified().ok());
         if before.is_none() {
-            if let Some((_, _, _, page)) = cache
+            if let Some((_, _, _, history)) = cache
                 .as_ref()
                 .filter(|(p, len, mtime, _)| p == &path && (*len, *mtime) == stamp)
             {
-                return Ok(page.clone());
+                return Ok(history.clone());
             }
         }
         let job_path = path.clone();
-        let page = tokio::task::spawn_blocking(move || read_history(&job_path, before))
+        let history = tokio::task::spawn_blocking(move || read_history(&job_path, before))
             .await
             .map_err(|_| HistoryError::Invalid)??;
         if before.is_none() {
-            *cache = Some((path, stamp.0, stamp.1, page.clone()));
+            *cache = Some((path, stamp.0, stamp.1, history.clone()));
         }
-        Ok(page)
+        Ok(history)
     }
 }
 
@@ -229,11 +228,12 @@ struct JournalTokens {
     reported: bool,
 }
 
+#[allow(clippy::too_many_lines)] // one pass over the journal in record order; the arms read top to bottom
 fn read_history(path: &Path, before: Option<u64>) -> Result<HistoryPage, HistoryError> {
     const MAX_JOURNAL: u64 = 256 * 1024 * 1024;
     const PAGE_BYTES: u64 = 4 * 1024 * 1024;
     const PAGE_MESSAGES: usize = 96;
-    if !path.is_absolute() || !path.extension().is_some_and(|ext| ext == "jsonl") {
+    if !path.is_absolute() || path.extension().is_none_or(|ext| ext != "jsonl") {
         return Err(HistoryError::Unavailable);
     }
     let metadata = std::fs::metadata(path).map_err(|_| HistoryError::Unavailable)?;
@@ -515,14 +515,12 @@ impl Roster {
             return Ok(());
         }
         let rejected = [&result.stdout, &result.stderr].iter().any(|bytes| {
-            serde_json::from_slice::<Value>(bytes)
-                .ok()
-                .is_some_and(|v| {
-                    matches!(
-                        v.pointer("/error/code").and_then(Value::as_str),
-                        Some("agent_blocked" | "agent_not_ready" | "agent_not_found")
-                    )
-                })
+            serde_json::from_slice::<Value>(bytes).is_ok_and(|v| {
+                matches!(
+                    v.pointer("/error/code").and_then(Value::as_str),
+                    Some("agent_blocked" | "agent_not_ready" | "agent_not_found")
+                )
+            })
         });
         Err(if rejected {
             LiveError::Rejected
@@ -555,7 +553,7 @@ fn herdr_path() -> Option<PathBuf> {
     })
 }
 
-/// The Herdr binary the hub hands to a spawned agent (bind_herdr_pane).
+/// The Herdr binary the hub hands to a spawned agent (`bind_herdr_pane`).
 pub(super) fn herdr_bin() -> Option<PathBuf> {
     herdr_path()
 }
@@ -772,7 +770,7 @@ fn merge(panes: Vec<Pane>, spaces: Vec<Space>, names: Option<Vec<NamedSpace>>) -
     let agents = panes.into_iter().map(|pane| {
         // Herdr commonly prefixes the model with a Nerd Font provider glyph.
         let model = pane.tokens.get("model").map(|model| {
-            model.trim_start_matches(|c: char| c.is_whitespace() || matches!(c as u32, 0xe000..=0xf8ff | 0xf0000..=0xffffd | 0x100000..=0x10fffd)).to_owned()
+            model.trim_start_matches(|c: char| c.is_whitespace() || matches!(c as u32, 0xe000..=0xf8ff | 0xf0000..=0xffffd | 0x0010_0000..=0x0010_fffd)).to_owned()
         }).filter(|model| !model.is_empty()).or(pane.agent).unwrap_or_default();
         Row {
             address: aliases.remove(&pane.pane_id),
@@ -869,6 +867,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::disallowed_methods)] // the test macro drives the future through `Runtime::block_on`
     async fn restores_missing_roster_models_from_session_journals() {
         use std::io::Write as _;
         let dir = tempfile::tempdir().unwrap();

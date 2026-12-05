@@ -244,7 +244,7 @@ fn load_checkpoint(ledger: &mut Ledger) {
     if ledger.checkpoint_loaded == path {
         return;
     }
-    ledger.checkpoint_loaded = path.clone();
+    ledger.checkpoint_loaded.clone_from(&path);
     let Some(path) = path else { return };
     let Ok(text) = std::fs::read_to_string(path) else {
         return;

@@ -397,14 +397,11 @@ fn maps_path() -> PathBuf {
 
 /// `GET /api/maps`: serve `~/.config/omt/maps.json`, if present and valid.
 fn maps_json() -> Response<Body> {
-    let raw = match std::fs::read(maps_path()) {
-        Ok(raw) => raw,
-        Err(_) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                "maps.json not found — запусти hypertrail/compose_maps.py",
-            );
-        }
+    let Ok(raw) = std::fs::read(maps_path()) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "maps.json not found — запусти hypertrail/compose_maps.py",
+        );
     };
     match serde_json::from_slice::<Value>(&raw) {
         Ok(v) => json_response(StatusCode::OK, &v),
@@ -480,6 +477,7 @@ async fn read_json(req: Request<Incoming>) -> Result<Value> {
     Ok(serde_json::from_slice(&body)?)
 }
 
+#[allow(clippy::too_many_lines)] // the router: one arm per endpoint, in path order
 async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
     let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
     let path = req.uri().path().to_string();
@@ -538,9 +536,8 @@ async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
                     "Herdr prompts require local JSON requests",
                 );
             }
-            let body = match read_json(req).await {
-                Ok(body) => body,
-                Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid prompt JSON"),
+            let Ok(body) = read_json(req).await else {
+                return error(StatusCode::BAD_REQUEST, "Invalid prompt JSON");
             };
             let Some(text) = body.get("message").and_then(Value::as_str).filter(|text| {
                 !text.trim().is_empty()
@@ -585,15 +582,14 @@ async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
             let (Some(roster), Some(pane)) = (&hub.herdr, query_param(&req, "pane")) else {
                 return error(StatusCode::NOT_FOUND, "No Herdr session");
             };
-            let before = match query_param(&req, "before")
+            let Ok(before) = query_param(&req, "before")
                 .map(|s| s.parse::<u64>())
                 .transpose()
-            {
-                Ok(value) => value,
-                Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid history cursor"),
+            else {
+                return error(StatusCode::BAD_REQUEST, "Invalid history cursor");
             };
             match roster.history(&pane, before).await {
-                Ok(page) => json_response(StatusCode::OK, &json!(page)),
+                Ok(history) => json_response(StatusCode::OK, &json!(history)),
                 Err(herdr::HistoryError::Unavailable) => error(
                     StatusCode::NOT_FOUND,
                     "No session journal is available for this pane. Open the agent in Herdr.",
@@ -995,6 +991,7 @@ fn take_ws_batch(frames: &mut Vec<String>, bytes: &mut usize) -> Option<String> 
 
 /// Pump one browser socket <-> one agent until either side ends. Every close
 /// is logged to stderr (journal) with its reason, age and frame counts.
+#[allow(clippy::too_many_lines)] // one pump loop: open, relay both ways, close
 async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>) {
     let started = std::time::Instant::now();
     let (mut out_frames, mut in_frames, mut lagged_total) = (0u64, 0u64, 0u64);

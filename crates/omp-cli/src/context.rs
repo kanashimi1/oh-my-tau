@@ -313,6 +313,7 @@ impl SlotTable {
 
     /// Hypercode: stable slots stay in the early prefix; scratch is rendered
     /// immediately before the newest user turn, leaving older raw history intact.
+    #[allow(clippy::expect_used)] // writing to a `String` cannot fail
     fn render_partition(&self, volatile: bool, host_evicted: &[String]) -> String {
         use std::fmt::Write as _;
         let mut out = String::from(SLOTS_MARKER);
@@ -774,7 +775,7 @@ impl Shared {
                         s,
                         "\n\n[recalled: block-{i}.txt was offloaded from your context earlier and matches this \
                          message; its full text{} follows]\n{text}\n[end of block-{i}.txt]",
-                        call.map(|c| format!(" (result of {c})")).unwrap_or_default()
+                        call.map_or_default(|c| format!(" (result of {c})"))
                     );
                 }
                 (*u, s)
