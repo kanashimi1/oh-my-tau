@@ -511,8 +511,7 @@ async fn async_main() -> Result<()> {
     context::set_active(context_strategy);
     // `/sandbox` (features/sandbox.rs): `--sandbox` or the `sandbox.enabled`
     // setting turns on Landlock/seccomp confinement for tool subprocesses.
-    if args.sandbox
-        || omp_settings::Settings::load(&cwd).get_bool("sandbox.enabled") == Some(true)
+    if args.sandbox || omp_settings::Settings::load(&cwd).get_bool("sandbox.enabled") == Some(true)
     {
         crate::features::sandbox::set_enabled(true);
     }

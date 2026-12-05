@@ -3,9 +3,9 @@
 use super::judge::throw_if_aborted;
 use super::{
     agent_id_taken, apply_child_policy, cancel_handle, json, launch_agent, lookup_handle,
-    parse_handle_ref, settle_agent, Arc, Duration, Handle, HandleStatus, HashMap, Instant,
-    Launcher, LazyLock, Map, Mutex, OpCtx, Ordering, PathBuf, Value, VecDeque, AGENT_HANDLES,
-    EVAL_SUBAGENT_OUTPUT, LAUNCHER, subagent_concurrency, WAIT_TICK,
+    parse_handle_ref, settle_agent, subagent_concurrency, Arc, Duration, Handle, HandleStatus,
+    HashMap, Instant, Launcher, LazyLock, Map, Mutex, OpCtx, Ordering, PathBuf, Value, VecDeque,
+    AGENT_HANDLES, EVAL_SUBAGENT_OUTPUT, LAUNCHER, WAIT_TICK,
 };
 
 /// TS `WorkPoolItem.status`.

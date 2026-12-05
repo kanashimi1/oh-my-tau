@@ -299,47 +299,51 @@ async fn attach_once(port: u16, agent_id: &str, seq: &mut usize) -> Result<Attac
             continue;
         };
         let values = if value.get("type").and_then(Value::as_str) == Some("web_batch") {
-            value.get("frames").and_then(Value::as_array).cloned().unwrap_or_default()
+            value
+                .get("frames")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
         } else {
             vec![value]
         };
         for value in values {
-        let ftype = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if ftype == "web_agent_exit" {
-            return Err(format!("rpc child exited: {value}"));
-        }
-        let fid = value.get("id").and_then(Value::as_str).unwrap_or_default();
-        let hit = pending
-            .iter()
-            .find(|(id, _, _)| id.as_str() == fid)
-            .map(|(_, rpc, sent)| (*rpc, *sent));
-        let Some((rpc, sent)) = hit else {
-            if frames.len() < FRAME_TRAIL {
-                frames.push(ftype.to_string());
-            }
-            continue;
-        };
-        if value.get("success").and_then(Value::as_bool) == Some(false) {
-            let error = value
-                .get("error")
+            let ftype = value
+                .get("type")
                 .and_then(Value::as_str)
-                .unwrap_or("unknown error");
-            return Err(format!("{rpc} failed: {error}"));
-        }
-        marks.push((rpc, sent.elapsed().as_secs_f64() * 1000.0));
-        if rpc == "get_messages" {
-            messages = value
-                .pointer("/data/messages")
-                .and_then(Value::as_array)
-                .map(Vec::len);
-        }
-        pending.retain(|(id, _, _)| id.as_str() != fid);
-        if pending.is_empty() {
-            break 'socket;
-        }
+                .unwrap_or_default();
+            if ftype == "web_agent_exit" {
+                return Err(format!("rpc child exited: {value}"));
+            }
+            let fid = value.get("id").and_then(Value::as_str).unwrap_or_default();
+            let hit = pending
+                .iter()
+                .find(|(id, _, _)| id.as_str() == fid)
+                .map(|(_, rpc, sent)| (*rpc, *sent));
+            let Some((rpc, sent)) = hit else {
+                if frames.len() < FRAME_TRAIL {
+                    frames.push(ftype.to_string());
+                }
+                continue;
+            };
+            if value.get("success").and_then(Value::as_bool) == Some(false) {
+                let error = value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error");
+                return Err(format!("{rpc} failed: {error}"));
+            }
+            marks.push((rpc, sent.elapsed().as_secs_f64() * 1000.0));
+            if rpc == "get_messages" {
+                messages = value
+                    .pointer("/data/messages")
+                    .and_then(Value::as_array)
+                    .map(Vec::len);
+            }
+            pending.retain(|(id, _, _)| id.as_str() != fid);
+            if pending.is_empty() {
+                break 'socket;
+            }
         }
     }
     let total_ms = t0.elapsed().as_secs_f64() * 1000.0;

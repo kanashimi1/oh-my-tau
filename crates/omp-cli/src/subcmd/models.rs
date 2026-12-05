@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use pa_types::ai::{Model, ModelInput};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 /// One catalog row: the model plus its supported effort names, when known.
 struct ListedModel {

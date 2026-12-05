@@ -1,9 +1,6 @@
 //! Session slash commands: `/pin`, `/move`, `/plugins`, `/handoff`.
 
-use super::{
-    output, subcommand, usage, Handled, HashSet, Outcome, Path, PathBuf,
-    Runtime, Value,
-};
+use super::{output, subcommand, usage, Handled, HashSet, Outcome, Path, PathBuf, Runtime, Value};
 
 // =============================================================================
 // /pin (session/session-pins.ts)

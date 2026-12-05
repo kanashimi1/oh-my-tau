@@ -203,37 +203,35 @@ pub fn ast_grep_with_cancel(
     // the previous serial `?` semantics.
     let scanned: Vec<Option<ScannedFile>> = files
         .par_iter()
-        .map(
-            |file| -> Result<Option<ScannedFile>> {
-                if cancelled(cancel) {
-                    return Err(pa_agent::abort::aborted_error());
+        .map(|file| -> Result<Option<ScannedFile>> {
+            if cancelled(cancel) {
+                return Err(pa_agent::abort::aborted_error());
+            }
+            let Ok(source) = std::fs::read_to_string(file) else {
+                return Ok(None);
+            };
+            let Ok(language) = language_or_infer(lang, file) else {
+                return Ok(None);
+            };
+            let patterns = compile_search_patterns(&pattern, language)
+                .map_err(|error| anyhow::anyhow!("Invalid pattern: {error}"))?;
+            let mut parse_error = None;
+            if let Some(tree) = parse_cached(&source, language)? {
+                if tree.root_node().has_error() {
+                    parse_error = Some(parse_error_note(file, env));
                 }
-                let Ok(source) = std::fs::read_to_string(file) else {
-                    return Ok(None);
-                };
-                let Ok(language) = language_or_infer(lang, file) else {
-                    return Ok(None);
-                };
-                let patterns = compile_search_patterns(&pattern, language)
-                    .map_err(|error| anyhow::anyhow!("Invalid pattern: {error}"))?;
-                let mut parse_error = None;
-                if let Some(tree) = parse_cached(&source, language)? {
-                    if tree.root_node().has_error() {
-                        parse_error = Some(parse_error_note(file, env));
-                    }
-                }
-                let matches = collect_matches(&source, language, &patterns);
-                if matches.is_empty() {
-                    return Ok(Some((String::new(), file.clone(), Vec::new(), parse_error)));
-                }
-                Ok(Some((
-                    format_path_relative_to_cwd(file, &env.cwd, false),
-                    file.clone(),
-                    matches,
-                    parse_error,
-                )))
-            },
-        )
+            }
+            let matches = collect_matches(&source, language, &patterns);
+            if matches.is_empty() {
+                return Ok(Some((String::new(), file.clone(), Vec::new(), parse_error)));
+            }
+            Ok(Some((
+                format_path_relative_to_cwd(file, &env.cwd, false),
+                file.clone(),
+                matches,
+                parse_error,
+            )))
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut per_file: Vec<(String, PathBuf, Vec<AstMatch>)> = Vec::new();
     for entry in scanned.into_iter().flatten() {
