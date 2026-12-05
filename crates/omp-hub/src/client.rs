@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use pa_types::platform::transport::{connect_transport, TransportStream};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::envelope::Envelope;
@@ -83,7 +83,7 @@ impl HubClient {
     /// # Errors
     /// Connection or auto-start failures.
     pub async fn connect_with(hub: HubDir, auto_start: bool) -> Result<Self> {
-        match UnixStream::connect(&hub.sock).await {
+        match connect_transport(&hub.sock).await {
             Ok(stream) => return Ok(Self::on_stream(hub, stream)),
             Err(e) if !auto_start => {
                 return Err(e).with_context(|| format!("connect {}", hub.sock.display()));
@@ -107,14 +107,14 @@ impl HubClient {
                 hub.dir.join("hub.log").display()
             );
         }
-        let stream = UnixStream::connect(&hub.sock)
+        let stream = connect_transport(&hub.sock)
             .await
             .with_context(|| format!("connect {}", hub.sock.display()))?;
         Ok(Self::on_stream(hub, stream))
     }
 
-    fn on_stream(hub: HubDir, stream: UnixStream) -> Self {
-        let (read, mut write) = stream.into_split();
+    fn on_stream(hub: HubDir, stream: Box<dyn TransportStream>) -> Self {
+        let (read, mut write) = stream.split();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Value>();
         let pending: Pending = Arc::new(Mutex::new(PendingTable {
             waiters: HashMap::new(),

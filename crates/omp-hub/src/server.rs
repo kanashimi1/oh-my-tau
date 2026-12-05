@@ -5,6 +5,7 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,9 +14,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use pa_types::platform::transport::{
+    bind_transport, connect_transport, TransportListener, TransportStream,
+};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use crate::envelope::{
@@ -179,14 +182,18 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
 
     // Only now that the lock is held is a leftover socket file known to be
     // stale: a live server holds the lock until it exits.
+    #[cfg(unix)]
     if hub.sock.exists() {
         std::fs::remove_file(&hub.sock).context("remove stale hub socket")?;
     }
+    #[cfg(unix)]
     if let Some(parent) = hub.sock.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut listener =
-        UnixListener::bind(&hub.sock).with_context(|| format!("bind {}", hub.sock.display()))?;
+        bind_transport(&hub.sock).with_context(|| format!("bind {}", hub.sock.display()))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut sock_ino = socket_inode(&hub.sock);
     let server = Arc::new(Server {
         store: Arc::new(Store::open(&hub.dir)?),
@@ -221,6 +228,7 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
     let exit = loop {
         match accept_pass(listener, &server, hub, sock_ino, &mut watch, idle_exit).await {
             Pass::Exit(reason) => break reason,
+            #[cfg(unix)]
             Pass::Rebound(rebound) => {
                 listener = rebound;
                 sock_ino = socket_inode(&hub.sock);
@@ -237,8 +245,14 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
 }
 
 /// Inode of the socket file, `None` when there is none.
+#[cfg(unix)]
 fn socket_inode(sock: &Path) -> Option<u64> {
     std::fs::symlink_metadata(sock).ok().map(|m| m.ino())
+}
+
+#[cfg(not(unix))]
+fn socket_inode(_: &Path) -> Option<u64> {
+    None
 }
 
 /// How one pass of the accept loop ended.
@@ -247,14 +261,15 @@ enum Pass {
     Exit(ServeExit),
     /// The listen path was deleted under registered agents; serving
     /// continues on a listener bound to that path again.
-    Rebound(UnixListener),
+    #[cfg(unix)]
+    Rebound(Box<dyn TransportListener>),
 }
 
 /// Accept connections on `listener` until the exit rule fires, checking it
 /// on every `watch` tick. `sock_ino` is the inode `listener` is reachable
 /// under; a [`Pass::Rebound`] changes it.
 async fn accept_pass(
-    listener: UnixListener,
+    listener: Box<dyn TransportListener>,
     server: &Arc<Server>,
     hub: &HubDir,
     sock_ino: Option<u64>,
@@ -264,11 +279,12 @@ async fn accept_pass(
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                if let Ok((stream, _)) = accepted {
+                if let Ok(stream) = accepted {
                     spawn_conn(server, stream);
                 }
             }
             _ = watch.tick() => {
+                #[cfg(unix)]
                 if let Some(rebound) = rebind_lost_path(server, hub) {
                     return Pass::Rebound(rebound);
                 }
@@ -277,7 +293,7 @@ async fn accept_pass(
                 };
                 // A client that connected right before the decision: serve
                 // it and re-check on the next tick.
-                if let Ok(Ok((stream, _))) =
+                if let Ok(Ok(stream)) =
                     tokio::time::timeout(Duration::ZERO, listener.accept()).await
                 {
                     spawn_conn(server, stream);
@@ -297,7 +313,8 @@ async fn accept_pass(
 /// unreachable idle hub is [`ServeExit::Orphaned`]) or when another file
 /// took the path (a replacement is not ours to remove). A bind failure is
 /// retried on the next tick, so one bad tick never stops the server.
-fn rebind_lost_path(server: &Server, hub: &HubDir) -> Option<UnixListener> {
+#[cfg(unix)]
+fn rebind_lost_path(server: &Server, hub: &HubDir) -> Option<Box<dyn TransportListener>> {
     if server.registry.endpoints.lock().is_empty()
         || !hub.dir.is_dir()
         || !hub.sock.parent().is_none_or(Path::is_dir)
@@ -312,7 +329,7 @@ fn rebind_lost_path(server: &Server, hub: &HubDir) -> Option<UnixListener> {
             return None;
         }
     }
-    match UnixListener::bind(&hub.sock) {
+    match bind_transport(&hub.sock) {
         Ok(listener) => Some(listener),
         Err(e) => {
             tracing::warn!(error = %e, sock = %hub.sock.display(), "binding the deleted hub socket again failed; retrying next tick");
@@ -321,7 +338,7 @@ fn rebind_lost_path(server: &Server, hub: &HubDir) -> Option<UnixListener> {
     }
 }
 
-fn spawn_conn(server: &Arc<Server>, stream: UnixStream) {
+fn spawn_conn(server: &Arc<Server>, stream: Box<dyn TransportStream>) {
     let busy = server.activity.enter();
     let server = server.clone();
     tokio::spawn(async move {
@@ -346,8 +363,7 @@ fn exit_reason(
     if !server.registry.endpoints.lock().is_empty() {
         return None;
     }
-    let sock_lost = sock_ino
-        .is_some_and(|ino| std::fs::symlink_metadata(&hub.sock).ok().map(|m| m.ino()) != Some(ino));
+    let sock_lost = sock_ino.is_some_and(|ino| socket_inode(&hub.sock) != Some(ino));
     if sock_lost || !hub.dir.is_dir() {
         return Some(ServeExit::Orphaned);
     }
@@ -451,8 +467,8 @@ enum OutMsg {
 }
 
 /// One client connection: read requests, write responses + deliver pushes.
-async fn handle_conn(server: Arc<Server>, stream: UnixStream) -> Result<()> {
-    let (read, mut write) = stream.into_split();
+async fn handle_conn(server: Arc<Server>, stream: Box<dyn TransportStream>) -> Result<()> {
+    let (read, mut write) = stream.split();
     let (resp_tx, mut resp_rx) = mpsc::unbounded_channel::<Value>();
     let (deliver_tx, mut deliver_rx) = mpsc::channel::<Arc<Envelope>>(DELIVER_CAP);
     let mut registered: Option<(String, u64)> = None;
@@ -899,11 +915,11 @@ const SPAWN_LOCK_WAIT: Duration = Duration::from_secs(30);
 /// running (nothing spawned, the socket path untouched).
 pub fn spawn_detached(hub: &HubDir, exe: &Path) -> Result<Option<u32>> {
     use std::fs::TryLockError;
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&hub.dir)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&hub.dir)?;
     let mut lock_path = hub.sock.as_os_str().to_owned();
     lock_path.push(".spawn.lock");
     let spawn_lock = std::fs::OpenOptions::new()
@@ -986,7 +1002,7 @@ fn reap_when_done(mut child: std::process::Child) {
 pub async fn wait_for_socket(sock: &Path, timeout: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if UnixStream::connect(sock).await.is_ok() {
+        if connect_transport(sock).await.is_ok() {
             return true;
         }
         if tokio::time::Instant::now() >= deadline {

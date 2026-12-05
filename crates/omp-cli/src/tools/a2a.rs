@@ -39,10 +39,12 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use pa_types::platform::transport::{
+    bind_transport, connect_transport, TransportListener, TransportStream,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -133,7 +135,6 @@ impl A2aEnvelope {
 /// read back (single delivery: the server removes it after reading).
 fn spill_payload(message_id: &str, body: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "omt-a2a-payload-{}-{}-{}",
@@ -141,11 +142,11 @@ fn spill_payload(message_id: &str, body: &[u8]) -> std::io::Result<PathBuf> {
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         message_id
     ));
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path)?;
     file.write_all(body)?;
     Ok(path)
 }
@@ -478,16 +479,19 @@ impl BusLease {
                 std::process::id(),
                 SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
+            #[cfg(unix)]
             {
-                use std::os::unix::fs::DirBuilderExt;
+                use std::os::unix::fs::DirBuilderExt as _;
                 std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
             }
+            #[cfg(not(unix))]
+            std::fs::create_dir(&dir)?;
             let sock = dir.join("bus.sock");
-            let listener = match UnixListener::bind(&sock) {
+            let listener = match bind_transport(&sock) {
                 Ok(listener) => listener,
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&dir);
-                    return Err(e);
+                    return Err(std::io::Error::other(e));
                 }
             };
             buses.insert(
@@ -533,9 +537,9 @@ impl Drop for BusLease {
     }
 }
 
-async fn serve(listener: UnixListener, owner: Owner) {
+async fn serve(listener: Box<dyn TransportListener>, owner: Owner) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok(stream) = listener.accept().await else {
             return;
         };
         let owner = owner.clone();
@@ -545,8 +549,8 @@ async fn serve(listener: UnixListener, owner: Owner) {
     }
 }
 
-async fn handle_conn(stream: UnixStream, owner: Owner) {
-    let (read, mut write) = stream.into_split();
+async fn handle_conn(stream: Box<dyn TransportStream>, owner: Owner) {
+    let (read, mut write) = stream.split();
     let mut line = String::new();
     let mut reader = BufReader::new(read).take(MAX_LINE as u64);
     let reply = match reader.read_line(&mut line).await {
@@ -1670,10 +1674,10 @@ impl Client {
     }
 
     async fn write_envelope(&self, envelope: &A2aEnvelope) -> Result<String, String> {
-        let stream = UnixStream::connect(&self.sock)
+        let stream = connect_transport(&self.sock)
             .await
             .map_err(|e| format!("parent bus unreachable ({e}); the parent may have finished"))?;
-        let (read, mut write) = stream.into_split();
+        let (read, mut write) = stream.split();
         let mut req = serde_json::to_string(envelope)
             .map_err(|e| format!("cannot encode a2a envelope: {e}"))?;
         req.push('\n');
@@ -1753,8 +1757,8 @@ pub(crate) mod tests {
     /// Deliver one envelope straight to the leased bus (raw wire access for
     /// `dedup`/`payload_ref` tests).
     pub(crate) async fn raw_send(sock: &Path, envelope: &A2aEnvelope) -> Value {
-        let stream = UnixStream::connect(sock).await.unwrap();
-        let (read, mut write) = stream.into_split();
+        let stream = connect_transport(sock).await.unwrap();
+        let (read, mut write) = stream.split();
         let mut req = serde_json::to_string(envelope).unwrap();
         req.push('\n');
         write.write_all(req.as_bytes()).await.unwrap();
@@ -1958,7 +1962,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let gp_sock = dir.join("gp.sock");
-        let listener = UnixListener::bind(&gp_sock).unwrap();
+        let listener = bind_transport(&gp_sock).unwrap();
         let _guard = EnvGuard {
             sock: std::env::var_os(SOCK_ENV),
             self_env: std::env::var_os(SELF_ENV),
@@ -1968,8 +1972,8 @@ pub(crate) mod tests {
         std::env::set_var(SOCK_ENV, &gp_sock);
         std::env::set_var(SELF_ENV, "middle-parent-1");
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let (read, mut write) = stream.into_split();
+            let stream = listener.accept().await.unwrap();
+            let (read, mut write) = stream.split();
             let mut line = String::new();
             BufReader::new(read).read_line(&mut line).await.unwrap();
             let env: A2aEnvelope = serde_json::from_str(&line).unwrap();
@@ -2055,7 +2059,7 @@ pub(crate) mod tests {
             let _ = omp_hub::serve(&serve_hub).await;
         });
         for _ in 0..100 {
-            if UnixStream::connect(&hub.sock).await.is_ok() {
+            if connect_transport(&hub.sock).await.is_ok() {
                 return (dir, hub);
             }
             tokio::time::sleep(Duration::from_millis(25)).await;

@@ -31,9 +31,9 @@ use pa_agent::abort::AbortController;
 use pa_agent::agent::{Agent, QueueMode};
 use pa_agent::types::ThinkingLevel;
 use pa_agent::BoxFut;
+use pa_types::platform::transport::{bind_transport, TransportListener};
 use serde_json::{json, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
 use crate::agent::Target;
@@ -1981,12 +1981,13 @@ pub async fn run_with(
 
 /// Bind the detached control socket, replacing a stale file left by an
 /// earlier incarnation of the same agent id.
-fn bind_detached(sock_path: &Path) -> Result<UnixListener> {
+fn bind_detached(sock_path: &Path) -> Result<Box<dyn TransportListener>> {
     if let Some(dir) = sock_path.parent() {
         std::fs::create_dir_all(dir).ok();
     }
+    #[cfg(unix)]
     let _ = std::fs::remove_file(sock_path);
-    UnixListener::bind(sock_path).with_context(|| format!("bind {}", sock_path.display()))
+    bind_transport(sock_path).with_context(|| format!("bind {}", sock_path.display()))
 }
 
 /// Serve frames on the control socket until the process is signalled. The
@@ -1996,17 +1997,18 @@ fn bind_detached(sock_path: &Path) -> Result<UnixListener> {
 /// by signal.
 async fn serve_detached(
     rt: &Arc<Runtime>,
-    listener: UnixListener,
+    listener: Box<dyn TransportListener>,
     cmd_tx: &mpsc::UnboundedSender<Value>,
     busy: &Arc<AtomicBool>,
 ) -> Result<()> {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
+        let Ok(stream) = listener.accept().await else {
             continue;
         };
         let (rt, cmd_tx, busy) = (rt.clone(), cmd_tx.clone(), busy.clone());
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stream).lines();
+            let (reader, _writer) = stream.split();
+            let mut lines = BufReader::new(reader).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(cmd) = parse_line(&rt, &line) {
                     route_frame(&rt, cmd, &cmd_tx, &busy, &mut None).await;

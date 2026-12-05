@@ -302,7 +302,8 @@ async fn adopt_detached(hub: &Arc<Hub>) -> usize {
             eprintln!("agent {id} owned by hub {owner}");
             continue;
         }
-        if !(detach::pid_alive(entries[i].pid) && detach::socket_connects(&entries[i].socket)) {
+        if !(detach::pid_alive(entries[i].pid) && detach::socket_connects(&entries[i].socket).await)
+        {
             detach::remove_entry(&mut entries, &id);
             continue;
         }

@@ -140,16 +140,10 @@ pub fn pid_cwd(pid: u32) -> Option<PathBuf> {
 }
 
 /// Can a fresh client reach the child's control socket?
-pub fn socket_connects(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        std::os::unix::net::UnixStream::connect(path).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
-    }
+pub async fn socket_connects(path: &Path) -> bool {
+    pa_types::platform::transport::connect_transport(path)
+        .await
+        .is_ok()
 }
 
 /// SIGTERM the child: its process group (descendants such as running tool

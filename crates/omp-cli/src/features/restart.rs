@@ -10,10 +10,13 @@ use crate::runtime::Runtime;
 /// Resume/continue flags that must not survive into the restarted process.
 /// `--resume`/`-r`/`--session` take an *optional* value (consumed only when
 /// the next argv element is not flag-like, matching `cli.rs`).
+#[cfg(any(unix, test))]
 const RESUME_FLAGS: &[&str] = &["--resume", "-r", "--session"];
 /// Boolean continue flags (no value).
+#[cfg(any(unix, test))]
 const CONTINUE_FLAGS: &[&str] = &["-c", "--continue"];
 
+#[cfg(any(unix, test))]
 fn is_flag_like(arg: &str) -> bool {
     arg.starts_with('-') && arg != "-"
 }
@@ -21,6 +24,7 @@ fn is_flag_like(arg: &str) -> bool {
 /// Rewrite `argv` for restart: drop resume/continue flags (and their optional
 /// values), then append `--resume <session_file>`. argv[0] is kept.
 #[must_use]
+#[cfg(any(unix, test))]
 pub fn rewrite_argv<I, S>(argv: I, session_file: &str) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
@@ -99,6 +103,7 @@ pub async fn command(rt: &Arc<Runtime>, args: &str) -> Outcome {
         };
     };
     let session_file = rt.session_file();
+    #[cfg(unix)]
     let process_argv = rewrite_argv(std::env::args(), &session_file.to_string_lossy());
     rt.send(
         serde_json::json!({"type": "command_output", "text": format!(

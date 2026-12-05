@@ -440,12 +440,14 @@ async fn idle_exit_never_under_a_registered_agent_then_after_the_limit() {
     // A registered agent keeps the hub up far past the idle limit.
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(!task.is_finished(), "hub exited under a registered agent");
+    #[cfg(unix)]
     assert!(hub.sock.exists());
     drop(c);
     assert_eq!(exit_of(task).await, ServeExit::Idle);
     assert!(!hub.sock.exists(), "idle exit leaves no stale socket");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn orphaned_hub_exits_once_its_dir_is_gone_and_clients_left() {
     let home = TempDir::new().unwrap();
@@ -490,11 +492,12 @@ async fn assert_collected(pid: u32) {
     assert_eq!(state, None, "auto-started daemon {pid} was not collected");
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 async fn assert_collected(_pid: u32) {}
 
 /// A daemon this process auto-started is collected when it exits. It used
 /// to stay a zombie: one per attempt, for the life of the process.
+#[cfg(unix)]
 #[tokio::test]
 async fn auto_started_daemon_is_collected_once_it_exits() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -516,6 +519,7 @@ async fn auto_started_daemon_is_collected_once_it_exits() {
 /// full listen backlog refuses one) must not take it for dead, delete the
 /// path and start a second server: the live hub would be unreachable for
 /// good, and every later client would spawn one that cannot take the lock.
+#[cfg(unix)]
 #[tokio::test]
 async fn auto_start_leaves_a_running_hub_and_its_socket_alone() {
     use std::os::unix::fs::MetadataExt as _;
@@ -547,6 +551,7 @@ async fn auto_start_leaves_a_running_hub_and_its_socket_alone() {
 
 /// Registered agents keep the hub up, so a deleted socket file is bound
 /// again instead of staying gone: clients need that path to reach them.
+#[cfg(unix)]
 #[tokio::test]
 async fn hub_binds_its_socket_again_when_it_is_deleted_under_registered_agents() {
     use std::os::unix::fs::MetadataExt as _;

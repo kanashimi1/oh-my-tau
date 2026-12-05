@@ -145,11 +145,18 @@ pub async fn handoff(session: &Path, cwd: &Path) -> Result<()> {
     exec_attach(&id)
 }
 
+#[cfg(unix)]
 fn exec_attach(id: &str) -> Result<()> {
     use std::os::unix::process::CommandExt as _;
     let exe = std::env::current_exe().context("current exe")?;
     let err = std::process::Command::new(exe).args(["attach", id]).exec();
     Err(anyhow!("exec omt attach: {err}"))
+}
+
+#[cfg(not(unix))]
+fn exec_attach(id: &str) -> Result<()> {
+    // The local TUI has released the terminal and restored its state.
+    run(&[id.to_owned()]).map(|_| ())
 }
 
 /// `omt attach` subcommand entry (runs on its own runtime thread, like `web`).
@@ -389,7 +396,7 @@ fn start_tail(conn: Arc<Conn>, mut file: tokio::fs::File, socket: PathBuf) {
                     tokio::time::sleep(Duration::from_millis(40)).await;
                     idle_ticks += 1;
                     // The hub removes the socket when the agent is stopped.
-                    if idle_ticks.is_multiple_of(50) && !socket.exists() {
+                    if idle_ticks.is_multiple_of(50) && !detach::socket_connects(&socket).await {
                         let _ = conn.ui.send(json!({"type": "notice", "level": "error",
                             "message": "the hub agent stopped; leaving attach mode"}));
                         tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -434,7 +441,7 @@ fn start_tail(conn: Arc<Conn>, mut file: tokio::fs::File, socket: PathBuf) {
 pub async fn attach(id: &str) -> Result<()> {
     let socket = detach::socket_path(id);
     let log = detach::log_path(id);
-    let stream = tokio::net::UnixStream::connect(&socket)
+    let stream = pa_types::platform::transport::connect_transport(&socket)
         .await
         .with_context(|| format!("connect {}", socket.display()))?;
     let mut file = tokio::fs::File::open(&log)
@@ -452,7 +459,7 @@ pub async fn attach(id: &str) -> Result<()> {
     );
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
-    let (_, mut writer) = stream.into_split();
+    let (_, mut writer) = stream.split();
     tokio::spawn(async move {
         while let Some(mut line) = out_rx.recv().await {
             line.push('\n');

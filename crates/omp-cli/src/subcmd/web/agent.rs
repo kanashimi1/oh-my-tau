@@ -18,9 +18,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context as _, Result};
+use pa_types::platform::transport::{connect_transport, AsyncWriteHalf};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::sync::broadcast;
 
@@ -222,7 +222,7 @@ pub struct Agent {
     /// agents report none (the registry entry carries no worktree).
     worktree: Option<PathBuf>,
     /// Client connection to the child's control socket (replaces the stdin pipe).
-    control: tokio::sync::Mutex<Option<UnixStream>>,
+    control: tokio::sync::Mutex<Option<Box<dyn AsyncWriteHalf>>>,
     /// `Some` only for children we spawned ourselves; adopted children have no
     /// handle (their process is not our child).
     child: tokio::sync::Mutex<Option<Child>>,
@@ -463,11 +463,11 @@ impl Agent {
 
     /// Poll the child's control socket until it accepts us (the child binds
     /// asynchronously during its own startup).
-    async fn connect_control(sock: &Path) -> Result<UnixStream> {
+    async fn connect_control(sock: &Path) -> Result<Box<dyn AsyncWriteHalf>> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let last = loop {
-            match UnixStream::connect(sock).await {
-                Ok(stream) => return Ok(stream),
+            match connect_transport(sock).await {
+                Ok(stream) => return Ok(stream.split().1),
                 Err(e) => {
                     if Instant::now() >= deadline {
                         break e;
