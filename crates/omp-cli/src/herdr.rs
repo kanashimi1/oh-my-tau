@@ -25,8 +25,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Stable, unique integration id (never `herdr:*` — that prefix is Herdr's own).
 pub const SOURCE: &str = "omp-rs";
-/// The label users see in the sidebar / `herdr agent list`.
-pub const AGENT: &str = "omt";
+/// The agent label users see (Herdr normalises `omt` to `omp` as well).
+pub const AGENT: &str = "omp";
+/// Source for the hub-bound reporter ([`Herdr::for_pane`]): the agent does not run in
+/// the pane, so `omp-rs` cannot claim it (Herdr 0.9.4: state for label `omp` requires
+/// the official integration when reported from `omp-rs`); any other unique source is
+/// accepted and the label still shows as `omp`.
+pub const HUB_SOURCE: &str = "omt";
 
 /// Per-report wall-clock budget. Herdr's socket answers in milliseconds; if
 /// the binary hangs, the child is killed after this and the report is dropped.
@@ -70,8 +75,9 @@ enum Pending {
 pub struct Herdr {
     bin: PathBuf,
     pane: String,
+    source: &'static str,
     seq: AtomicU64,
-    /// Resume argv reported after `--`: `omp-rs --resume <session-file> --model <provider/id>`.
+    /// Resume argv reported after `--`: `omt --resume <session-file> --model <provider/id>`.
     resume: Mutex<Vec<String>>,
     /// Current session file, sent as `--agent-session-path`.
     session_path: Mutex<Option<String>>,
@@ -89,12 +95,18 @@ pub struct Herdr {
 impl Herdr {
     /// Build a reporter for explicit `bin`/`pane` (unit tests) — no env read.
     pub fn new(bin: PathBuf, pane: String) -> Arc<Self> {
+        Self::with_source(bin, pane, SOURCE)
+    }
+
+    /// Reporter bound to a pane this process does not run in (hub view).
+    fn with_source(bin: PathBuf, pane: String, source: &'static str) -> Arc<Self> {
         let base = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let this = Arc::new(Self {
             bin,
             pane,
+            source,
             seq: AtomicU64::new(base.saturating_mul(1000)),
             resume: Mutex::new(Vec::new()),
             session_path: Mutex::new(None),
@@ -134,6 +146,17 @@ impl Herdr {
             return None;
         }
         Some(Self::new(bin, pane))
+    }
+
+    /// Reporter for a pane this process does not run in: the web hub binds a
+    /// hub agent to the Herdr view Tau Desktop opened for it. The hub created
+    /// the pane, so it supplies the pane id and the Herdr binary.
+    #[must_use]
+    pub fn for_pane(bin: PathBuf, pane: String) -> Option<Arc<Self>> {
+        if pane.trim().is_empty() {
+            return None;
+        }
+        Some(Self::with_source(bin, pane, HUB_SOURCE))
     }
 
     /// Point the reporter at a new session: rebuilds the resume command and
@@ -239,7 +262,7 @@ impl Herdr {
                 argv.push("report-agent".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--state".to_string());
@@ -259,7 +282,7 @@ impl Herdr {
                 argv.push("report-agent-session".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--seq".to_string());
@@ -275,7 +298,7 @@ impl Herdr {
                 argv.push("release-agent".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--seq".to_string());
@@ -576,6 +599,10 @@ mod tests {
         assert!(lines
             .windows(2)
             .any(|w| w == ["--agent-session-path", "/tmp/sess/abc.jsonl"]));
+        // In-pane reporter: its integration id is `omp-rs` and the label users
+        // see is `omp` (the hub-bound reporter differs, see `hub_bound_reporter_uses_hub_source`).
+        assert!(lines.windows(2).any(|w| w == ["--source", SOURCE]));
+        assert!(lines.windows(2).any(|w| w == ["--agent", "omp"]));
         // seq strictly increases across reports
         let seqs: Vec<u64> = lines
             .iter()
@@ -673,6 +700,33 @@ mod tests {
             l.iter().any(|l| l == "--seq") && l.iter().any(|l| l == "pane-11")
         });
         assert!(lines.iter().any(|l| l == "--seq"));
+    }
+
+    /// Herdr 0.9.4 refuses to give label `omp` to a pane for reports from source
+    /// `omp-rs`: only the official integration may set that label from there. The
+    /// hub-bound reporter does not run in its pane, so it uses [`HUB_SOURCE`]; the
+    /// in-pane reporter keeps [`SOURCE`] (its authority is already anchored).
+    #[test]
+    fn hub_bound_reporter_uses_hub_source() {
+        let dir = tmp("hub-source");
+        let bin = stub_bin(&dir);
+        let hub = Herdr::for_pane(bin.clone(), "pane-42".into()).expect("valid pane id");
+        assert!(
+            Herdr::for_pane(bin, "  ".into()).is_none(),
+            "blank pane id rejected"
+        );
+        let argv = argv_for_test(&hub, State::Idle);
+        let at = argv.windows(2).position(|w| w[0] == "--source").unwrap();
+        assert_eq!(argv[at + 1], HUB_SOURCE);
+        assert_ne!(
+            HUB_SOURCE, SOURCE,
+            "hub source must differ from the in-pane one"
+        );
+        let in_pane = Herdr::new(stub_bin(&dir), "pane-43".into());
+        let argv = argv_for_test(&in_pane, State::Idle);
+        let at = argv.windows(2).position(|w| w[0] == "--source").unwrap();
+        assert_eq!(argv[at + 1], SOURCE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

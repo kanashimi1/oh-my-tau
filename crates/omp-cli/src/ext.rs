@@ -1634,7 +1634,11 @@ impl AgentTool for ExtTool {
                 // host: cancel it there too (`cancel_tool`), like an
                 // AbortSignal reaching a TS extension tool.
                 () = signal.aborted() => {
-                    let _ = host.cancel_tool(&tool_call_id).await;
+                    // Capability-gated: only send cancel_tool when the host
+                    // declared it in load (legacy hosts don't know it).
+                    if host.supports("cancel_tool") {
+                        let _ = host.cancel_tool(&tool_call_id).await;
+                    }
                     bail!("extension tool '{}' cancelled", self.info.name);
                 }
                 res = tokio::time::timeout(tool_timeout(), call) => res
@@ -1689,7 +1693,7 @@ mod tests {
     ) -> Arc<ExtHost> {
         let script = dir.join("fake-host.sh");
         std::fs::write(&script, body).unwrap();
-        ExtHost::spawn(&HostConfig {
+        let host = ExtHost::spawn(&HostConfig {
             bun: "/bin/sh".into(),
             host_script: script,
             trace: None,
@@ -1698,7 +1702,11 @@ mod tests {
             shared_socket: None,
         })
         .await
-        .unwrap()
+        .unwrap();
+        // Fake host without a `load` response: manually seed capabilities
+        // so capability-gated calls (cancel_tool) still fire in tests.
+        host.seed_capabilities(&["cancel_tool"]);
+        host
     }
 
     /// Answers every request with a `session_stop` outcome of

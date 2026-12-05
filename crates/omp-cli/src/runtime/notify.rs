@@ -1,6 +1,7 @@
 //! Outbound notices, tool-stream updates, herdr status, extension frames, and commands.
 
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{lock, Runtime};
@@ -30,7 +31,7 @@ impl Runtime {
 
     /// Report `working`, unless an `ask` dialog still holds the pane Blocked.
     pub(super) fn herdr_working(&self) {
-        if let Some(h) = &self.herdr {
+        if let Some(h) = lock(&self.herdr).as_ref() {
             if self.ask_blocked.load(std::sync::atomic::Ordering::SeqCst) == 0 {
                 h.report(crate::herdr::State::Working, None);
             }
@@ -38,14 +39,42 @@ impl Runtime {
     }
 
     pub(super) fn herdr_idle(&self) {
-        if let Some(h) = &self.herdr {
+        if let Some(h) = lock(&self.herdr).as_ref() {
             h.report(crate::herdr::State::Idle, None);
         }
     }
 
+    /// bind_herdr_pane (hub only): Tau Desktop opened a Herdr view for this
+    /// agent after it started, so from now on this agent's lifecycle reports
+    /// hold that pane. The previous reporter (if any) is released first: one
+    /// agent, one pane.
+    pub fn bind_herdr_pane(&self, bin: PathBuf, pane: &str) -> Result<(), String> {
+        let reporter = crate::herdr::Herdr::for_pane(bin, pane.to_string())
+            .ok_or_else(|| "invalid Herdr pane id".to_string())?;
+        let previous = lock(&self.herdr).replace(reporter);
+        if let Some(old) = previous {
+            old.release_blocking();
+        }
+        // The pane must not start blank: publish the session it now shows and
+        // whether the agent is mid-run. Herdr only anchors a session reported
+        // with a recognised start source; the agent is already running, so
+        // this is a resume of the session the pane attaches to.
+        self.herdr_session("resume");
+        if lock(&self.prompts).active {
+            self.herdr_working();
+        } else if self.ask_blocked.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            if let Some(h) = lock(&self.herdr).clone() {
+                h.report(crate::herdr::State::Blocked, Some("waiting for user input"));
+            }
+        } else {
+            self.herdr_idle();
+        }
+        Ok(())
+    }
+
     /// Session switch: rebuild the resume command and report the new identity.
     pub(super) fn herdr_session(&self, start_source: &str) {
-        if let Some(h) = &self.herdr {
+        if let Some(h) = lock(&self.herdr).as_ref() {
             let model_ref = self.live_selector_with_level(None);
             h.set_session(
                 self.persist.file().as_deref(),

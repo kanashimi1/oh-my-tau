@@ -797,10 +797,14 @@
     },
   };
 
-  // File paths in rendered messages become preview links (absolute, ~/, or
-  // Windows drive paths with a previewable extension).
+  // File paths in rendered messages become links: absolute, ~/, or Windows
+  // drive paths with a previewable extension (PATH_RE) or any extension
+  // (ANY_RE; other types such as zip or stl stay linked only while the file
+  // exists). A click shows the file in Explorer, Shift-click previews it.
   const exts = Object.values(EXT).flat().join("|");
   const PATH_RE = new RegExp(`((?:[A-Za-z]:[\\\\/]|~/|/)[^\\s"'<>|*?\`]*?\\.(?:${exts}))(?=$|[\\s"'<>)\\],;:!?.]|\\.\\s)`, "gi");
+  const ANY_RE = new RegExp(`((?:[A-Za-z]:[\\\\/]|~/|/)[^\\s"'<>|*?\`]*?\\.[A-Za-z0-9]{1,16})(?=$|[\\s"'<>)\\],;:!?]|\\.(?=\\s|$))`, "gi");
+  const LINK_TITLE = (path) => `Show in Explorer: ${path} (Shift-click: preview)`;
   // A directory mentioned earlier in the same reply ("Files in `~/x/`:")
   // anchors bare file names in inline code that follow it (`report.html`).
   const DIR_RE = /(?:^|[\s"'(`])((?:[A-Za-z]:[\\/]|~\/|\/)[^\s"'<>|*?`]*[\\/])(?=$|[\s"'<>)\],;:!?`])/g;
@@ -808,7 +812,7 @@
   function linkRelative(node, base, root, shown) {
     const name = node.nodeValue.trim();
     const path = base + name;
-    const a = el("a.file-link", { href: "#", title: `Preview ${path}`, "data-path": path, text: node.nodeValue });
+    const a = el("a.file-link", { href: "#", title: LINK_TITLE(path), "data-path": path, text: node.nodeValue });
     node.replaceWith(a);
     // Only keep the link when the file is really there (cached: streaming
     // re-renders the same reply many times).
@@ -860,19 +864,23 @@
         linkRelative(node, base, root, embed ? shown : null);
         continue;
       }
-      PATH_RE.lastIndex = 0;
-      if (!PATH_RE.test(text)) continue;
-      PATH_RE.lastIndex = 0;
+      ANY_RE.lastIndex = 0;
+      if (!ANY_RE.test(text)) continue;
+      ANY_RE.lastIndex = 0;
       const frag = document.createDocumentFragment();
       let last = 0, m;
-      while ((m = PATH_RE.exec(text))) {
+      while ((m = ANY_RE.exec(text))) {
         const path = m[1];
         // Inside a URL or a word ("http://x/a.html", "foo/x.md") it is not a path.
         const prev = text[m.index - 1];
         if ((prev && /[\w:./-]/.test(prev)) || /^[A-Za-z]:\/\//.test(path)) continue;
         frag.append(text.slice(last, m.index));
-        frag.append(el("a.file-link", { href: "#", title: `Preview ${path}`, "data-path": path, text: path }));
-        note(path);
+        const a = el("a.file-link", { href: "#", title: LINK_TITLE(path), "data-path": path, text: path });
+        frag.append(a);
+        // Other types (zip, stl, …) keep the link only while the file is
+        // really there (cached: streaming re-renders the same reply many times).
+        if (fileKind(path)) note(path);
+        else fileExists(path).then((ok) => { if (!ok && a.isConnected) a.replaceWith(document.createTextNode(path)); });
         last = m.index + path.length;
       }
       if (!last) continue;
@@ -883,13 +891,21 @@
     if (embed) for (const link of root.querySelectorAll("a.file-link")) inlineMedia(link, root, shown);
   }
   OMP.linkifyPaths = linkify;
+  // Explorer via the hub (`POST /api/open?reveal=1`). Shift-click previews
+  // inside Tau instead; when the hub refuses (not a WSL host, file gone) a
+  // previewable file previews and anything else says why.
+  function openPath(path, preview) {
+    if (preview) return OMP.preview.open(path);
+    return OMP.api(`/api/open?path=${encodeURIComponent(path)}&reveal=1`, { method: "POST" })
+      .catch((e) => { if (fileKind(path)) return OMP.preview.open(path); OMP.toast(`Could not show ${path}: ${e.message || e}`, "error", 6500); });
+  }
   document.addEventListener("click", (e) => {
     const shot = e.target.closest && e.target.closest(".chat-media-strip .chat-file-preview img");
     if (shot) { OMP.preview.open(shot.closest(".chat-file-preview").dataset.path); return; }
     const link = e.target.closest && e.target.closest("a.file-link");
     if (!link) return;
     e.preventDefault();
-    OMP.preview.open(link.dataset.path);
+    openPath(link.dataset.path, e.shiftKey);
   });
 
   // History is per-session: clear when the agent/session changes. A finished

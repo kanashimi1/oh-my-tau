@@ -1,6 +1,6 @@
 //! Client library (`SPEC.md` item 7): what `omt hub` and the task tool
-//! call. `connect` auto-starts the hub (detached `omt hub serve` when the
-//! socket does not answer — same pattern as the ext-host shared daemon);
+//! call. `connect` auto-starts the hub (detached `omt hub serve` when no server
+//! holds the hub — same pattern as the ext-host shared daemon);
 //! `hello` + the `deliver` stream is the subscribe surface.
 
 use parking_lot::{Mutex, MutexGuard};
@@ -70,7 +70,7 @@ pub struct HubClient {
 
 impl HubClient {
     /// Connect to the default (or `OMP_HUB_*`) hub, auto-starting a
-    /// detached `omt hub serve` when the socket does not answer.
+    /// detached `omt hub serve` when no server holds the hub.
     ///
     /// # Errors
     /// When the socket is unreachable and the spawn/startup fails.
@@ -91,8 +91,16 @@ impl HubClient {
             Err(_) => {}
         }
         let exe = std::env::current_exe().context("current_exe for hub auto-start")?;
-        server::spawn_detached(&hub, &exe)?;
+        let started = server::spawn_detached(&hub, &exe)?;
+        tracing::debug!(pid = ?started, "hub auto-start");
         if !server::wait_for_socket(&hub.sock, STARTUP_TIMEOUT).await {
+            if started.is_none() {
+                anyhow::bail!(
+                    "hub {} does not answer while {} is held by another process (no daemon was started)",
+                    hub.sock.display(),
+                    hub.dir.join("hub.lock").display()
+                );
+            }
             anyhow::bail!(
                 "hub did not start on {} (see {})",
                 hub.sock.display(),

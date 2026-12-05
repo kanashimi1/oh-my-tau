@@ -67,7 +67,7 @@
       // Host files (/abs, ~/x, C:\x) become preview links; artifacts.js then shows them inline.
       if (/^(?:\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(url.trim())) {
         const p = url.trim();
-        return park(`<a class="file-link" href="#" title="Preview ${esc(p)}" data-path="${esc(p)}">${esc(alt || p)}</a>`);
+        return park(`<a class="file-link" href="#" title="Show in Explorer: ${esc(p)} (Shift-click: preview)" data-path="${esc(p)}">${esc(alt || p)}</a>`);
       }
       const u = safeUrl(url);
       return u ? park(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(alt || u)}</a>`) : m;

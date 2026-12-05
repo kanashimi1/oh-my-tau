@@ -12,7 +12,7 @@ pub mod bash;
 pub mod checkpoint;
 mod edit;
 mod edit_diagnostics;
-mod eval;
+pub(crate) mod eval;
 pub(crate) mod eval_agents;
 pub(crate) mod eval_bridge;
 pub(crate) mod eval_journal;
@@ -33,6 +33,7 @@ pub use todo::{phases_from_entries, TodoPhase, TodoTool};
 pub use todo::{Status, TodoItem};
 mod goal;
 mod lsp;
+mod macro_step;
 mod think;
 mod tree;
 mod util;
@@ -462,6 +463,12 @@ pub fn builtin_tools(cwd: &Path, edit_mode: EditMode) -> Vec<Arc<dyn AgentTool>>
         todo::tool(),
         web_search::tool(),
         lsp::tool(env.clone()),
+        mk(
+            "macro_step",
+            macro_step::DESCRIPTION.to_string(),
+            macro_step::schema(),
+            Arc::new(|env, args, signal| Box::pin(macro_step::macro_step(env, args, signal))),
+        ),
         checkpoint::checkpoint_tool(),
         checkpoint::rewind_tool(),
     ];
@@ -671,7 +678,7 @@ mod tests {
         for off in ["ast_grep", "checkpoint", "rewind"] {
             assert!(!defaults.iter().any(|n| n == off), "{off} on by default");
         }
-        for on in ["read", "bash", "ast_edit", "lsp", "todo"] {
+        for on in ["read", "bash", "ast_edit", "lsp", "todo", "macro_step"] {
             assert!(defaults.iter().any(|n| n == on), "{on} off by default");
         }
         let custom = names(
@@ -710,6 +717,7 @@ mod tests {
                 "todo",
                 "web_search",
                 "lsp",
+                "macro_step",
                 "checkpoint",
                 "rewind"
             ]

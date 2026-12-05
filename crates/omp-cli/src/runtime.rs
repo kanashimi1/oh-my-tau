@@ -114,6 +114,8 @@ struct Settings {
 
 pub struct Runtime {
     pub agent: Arc<Agent>,
+    pub(super) tool_projection: crate::methodology::ToolProjection,
+    usage_cache: Mutex<usage::UsageCache>,
     target: Target,
     pub cwd: PathBuf,
     persist: Persistence,
@@ -149,6 +151,8 @@ pub struct Runtime {
     switch_generation: Arc<std::sync::atomic::AtomicU64>,
     /// Injected summarizer (default: the live model).
     summarizer: Mutex<Option<crate::compact::SummarizeFn>>,
+    /// Per-runtime trajectory-squash gate override (`None`: env decides).
+    trajectory_squash: Mutex<Option<bool>>,
     /// This session's owner token on the a2a delivery bus: children spawned
     /// while this runtime is the registered owner belong to it, and only its
     /// park/wake/wait legs consume their deliveries.
@@ -198,7 +202,9 @@ pub struct Runtime {
     /// Extension `before_agent_start` hook run at every prompt admission.
     before_start: Mutex<Option<BeforeStartHook>>,
     /// Native Herdr agent-state reporter (`HERDR_ENV=1` only; `None` elsewhere).
-    herdr: Option<std::sync::Arc<crate::herdr::Herdr>>,
+    /// Rebindable: Tau Desktop can open a Herdr view for a hub agent after it
+    /// started (`bind_herdr_pane`).
+    herdr: Mutex<Option<std::sync::Arc<crate::herdr::Herdr>>>,
     /// `ask`-tool runs currently waiting on the user: >0 means Blocked.
     ask_blocked: std::sync::atomic::AtomicU64,
     /// In-flight automatic title generation (`--mode print` awaits it before exiting).
@@ -396,6 +402,7 @@ impl Runtime {
         cwd: PathBuf,
         persist: Persistence,
         out: UnboundedSender<Value>,
+        tool_projection: crate::methodology::ToolProjection,
     ) -> Arc<Self> {
         Self::start_with(
             agent,
@@ -405,13 +412,14 @@ impl Runtime {
             out,
             recovery::default_resolver(),
             None,
+            tool_projection,
         )
         .await
     }
 
     /// [`Self::start`] with an explicit model resolver (fallback candidates, `set_model`) and,
     /// optionally, the retry/fallback configuration (default: derived from the live model).
-    #[allow(clippy::too_many_lines)] // one constructor: resolver, retry config, persistence, event wiring, in order
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // one constructor: resolver, retry config, persistence, event wiring, in order
     pub async fn start_with(
         agent: Arc<Agent>,
         target: Target,
@@ -420,6 +428,7 @@ impl Runtime {
         out: UnboundedSender<Value>,
         resolver: Resolver,
         recovery_cfg: Option<RecoveryConfig>,
+        tool_projection: crate::methodology::ToolProjection,
     ) -> Arc<Self> {
         // Tests: registering the a2a delivery owner is a process-global side
         // effect; serialize with the bus tests so their owner stays stable
@@ -457,6 +466,8 @@ impl Runtime {
         });
         let rt = Arc::new(Self {
             agent,
+            tool_projection,
+            usage_cache: Mutex::new(usage::UsageCache::default()),
             target,
             cwd,
             persist,
@@ -503,7 +514,7 @@ impl Runtime {
             ext_frames: Mutex::new(None),
             before_start: Mutex::new(None),
             compaction_hooks: Mutex::new(None),
-            herdr,
+            herdr: Mutex::new(herdr),
             ask_blocked: std::sync::atomic::AtomicU64::new(0),
             title_task: Mutex::new(None),
             compaction: Mutex::new(compaction),
@@ -512,6 +523,7 @@ impl Runtime {
             compaction_done: tokio::sync::Notify::new(),
             switch_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             summarizer: Mutex::new(None),
+            trajectory_squash: Mutex::new(None),
             a2a_owner: crate::persist::uuid_v7().into(),
             first_prompt_admitted: std::sync::atomic::AtomicBool::new(false),
         });
@@ -574,7 +586,7 @@ impl Drop for Runtime {
         // Hub link: release the session's auto-claims and stop its endpoint
         // task (bounded; a dead hub never stalls teardown).
         crate::tools::a2a::shutdown_hub_endpoint(&self.a2a_owner);
-        if let Some(h) = &self.herdr {
+        if let Some(h) = lock(&self.herdr).as_ref() {
             h.release_blocking();
         }
     }

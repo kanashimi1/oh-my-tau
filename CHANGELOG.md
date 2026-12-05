@@ -3,7 +3,7 @@
 ## 0.13.0
 
 Everything since v0.12.0 (2026-10-25): the local development line from 2026-10-24 to
-2026-11-09 plus the upstream v0.10.0-v0.12.0 changes, merged into one tree.
+2026-12-05 plus the upstream v0.10.0-v0.12.0 changes, merged into one tree.
 
 ### Browser UI and desktop
 - Session explorer, tmux-style panes, review queue, worktree spawn, pin flow,
@@ -21,6 +21,15 @@ Everything since v0.12.0 (2026-10-25): the local development line from 2026-10-2
   dictation settings (enabled, hold time, language), F5 / Ctrl+R reload.
 - `omt attach`: one live session across desktop, web and terminal.
 - Tau mascot sprite (web app, terminal welcome, favicon, desktop icons).
+- Composer menu for provider, model and effort; redesigned composer, activity trace
+  and fleet navigation; the impeccable skin; working agent logos animate.
+- **Herdr sync**: every new or resumed session asks the hub for a Herdr panel and
+  keeps it in sync (web UI switch in Settings > Herdr); hub-bound panes are reported
+  from source `omt`. Agents without a Namedrop address are listed by session title.
+- Tau desktop 1.0.0: dictation settings, faster partials (8 s window, 400 ms cadence),
+  hesitation-ellipsis filtering and learned model names; file links in the file
+  manager are revealed with Shift-click preview; restored Herdr panels reopen and
+  restored agents resolve their resume journals.
 
 ### Agent, tools and protocol
 - New slash commands and features: `/plan`, `/wt`, `/btw`, `/loop`, `/shake`, `/restart`,
@@ -43,6 +52,17 @@ Everything since v0.12.0 (2026-10-25): the local development line from 2026-10-2
 - MCP: call lifecycle from upstream 18.12.4 (cancel, no double run, progress), unique
   JSON-RPC ids for concurrent HTTP requests.
 - Rubric JSONL log: one write per record (no torn lines under concurrency).
+- Code mode: deterministic Rust repair `macro_step`; large cell output streams into
+  bounded artifacts; read-only host calls dispatch concurrently; displayed images
+  reach the model as image content; opt-in observation packs and same-session dedup.
+- MCP: lazy tool loading with a compact startup catalog and a `load_tools` tool
+  (opt-in); opt-in TypeScript declaration catalog for deferred tools.
+- Models: thinking levels for custom and reasoning models; stream watchdogs on every
+  provider request; the defaulted compaction threshold is capped at 150k tokens.
+- Lazy Hypercode context and RLM in the CLI; opt-in `OMP_TRAJECTORY_SQUASH`.
+- Extension host: TypeScript bindings generated from the Rust wire types (ts-rs),
+  capability negotiation at load, an explicit session lifecycle.
+- Hub: auto-started hub daemons are reaped, a live hub is left alone.
 
 ### Fleet / a2a
 - `omt hub`: durable SQLite-WAL envelope store, Unix-socket JSON-RPC server, claims with

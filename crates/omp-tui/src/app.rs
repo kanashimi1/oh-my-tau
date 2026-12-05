@@ -70,8 +70,18 @@ const MESSAGE_UPDATE_COALESCE: Duration = Duration::from_millis(33);
 const DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(500);
 /// Spinner frames for the "Working…" loader (TS loading animation set).
 const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-/// Loader spinner glyph step (TS `SPINNER_ADVANCE_MS`).
-const SPINNER_ADVANCE_MS: u64 = 80;
+/// Brain glyph marking the "Thinking…" state. Ghost-grey, low-contrast by
+/// design: it must not compete with the spinner or the mascot face.
+/// Chosen variant: design `2A Ghost` (#9aa0ad) from
+/// `fleet-split/omt-optimization-lab/thinking-brain-icons.html`.
+/// Single-cell outline circle (U+25CB) — monochrome, matches the Ghost
+/// wireframe look; terminals without wide-glyph support render it as-is.
+pub(crate) const BRAIN_THINKING: &str = "○";
+/// Loader spinner glyph step (TS `SPINNER_ADVANCE_MS`). 50 ms (20 fps):
+/// smooth enough to read as continuous motion next to the Thinking/Working
+/// label — 80 ms (12.5 fps) flickers and makes the loader feel sluggish
+/// even when the backend is fast.
+const SPINNER_ADVANCE_MS: u64 = 50;
 /// P0 builtin slash commands dispatched through `Action::Slash`
 /// (§4.2 MVP cut: `exit help model effort compact clear context export`
 /// plus the overlay-backed `resume`/`tree`/`theme`/`settings`/`hotkeys`).

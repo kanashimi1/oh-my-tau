@@ -19,8 +19,12 @@ The release binary is `omt`. Highlights:
 - **Browser UI** — `omt web` serves a local web UI (default
   http://127.0.0.1:7467) with themes, wallpapers, per-session agents, a session
   explorer with tmux-style panes, a file preview panel (HTML, images, video,
-  PDF, Office, Markdown), a review queue, worktree spawn, and dictation.
-- **Desktop app (Tau)** — a Tauri 2 Windows shell around the web UI with tray,
+  PDF, Office, Markdown), a review queue, worktree spawn, a composer menu for
+  provider, model and effort, and dictation.
+- **Herdr sync** — every session started or resumed from the UI, in the web
+  browser or in Tau, asks the hub for a Herdr panel and keeps it in sync; the
+  web UI can turn this off in Settings > Herdr.
+- **Desktop app (Tau 1.0)** — a Tauri 2 Windows shell around the web UI with tray,
   notifications, a global capture shortcut and push-to-talk dictation
   (`desktop/`). `omt attach` opens the same live session in a terminal.
 - **Extensions** — runs unmodified omp `ExtensionAPI` extensions through a
@@ -59,7 +63,7 @@ The `omt web` browser UI:
 
 | Session | Models | Appearance |
 | --- | --- | --- |
-| ![Session with sakura theme](docs/screenshots/web-sakura.png) | ![Model picker](docs/screenshots/web-models.png) | ![Appearance settings](docs/screenshots/web-appearance.png) |
+| ![Session with the Moon wallpaper](docs/screenshots/web-session.png) | ![Model picker](docs/screenshots/web-models.png) | ![Appearance settings](docs/screenshots/web-appearance.png) |
 
 ## Install
 
@@ -165,6 +169,15 @@ Useful subcommands (see `omt <sub> --help`): `models`, `stats`, `config`,
 - **Sessions** — resumable JSONL v3 sessions under `~/.omp/agent/sessions`,
   compatible with omp (`-c` continue newest, `-r [ID]` resume with picker,
   `--fork ID` to branch, `omt export` to HTML).
+- **Code mode** — the model works through a small set of host tools (`eval`
+  cells in JS or Python, `ask`, `todo`, a deterministic Rust repair
+  `macro_step`); large outputs stream into bounded artifacts, read-only host
+  calls dispatch concurrently, and displayed images reach the model as image
+  content.
+- **Context and models** — lazy MCP tool loading with a compact startup
+  catalog, an opt-in TypeScript declaration catalog for deferred tools,
+  thinking levels for custom and reasoning models, and stream watchdogs on
+  every provider request.
 
 ## Benchmarks
 

@@ -41,11 +41,6 @@
     if (!r.ok) throw new Error("GET " + url + " → " + r.status);
     return r.json();
   }
-  async function jpost(url, body) {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-    if (!r.ok) throw new Error("POST " + url + " → " + r.status);
-    return r.json();
-  }
 
   function isActive() { return !!root && document.body.classList.contains("panes-on"); }
 
@@ -136,7 +131,7 @@
           onclick: async () => {
             modal.done(null);
             try {
-              const a = await jpost("/api/agents", { cwd: s.cwd || undefined, resume: s.file || s.id });
+              const a = await OMP.createSession({ cwd: s.cwd || undefined, resume: s.file || s.id });
               addPane(a.id || (a.agent && a.agent.id));
             } catch (e) { OMP.toast("Could not resume session: " + (e.message || e), "error"); }
           },
@@ -148,7 +143,7 @@
         el("button.primary.wide", { text: "+ New session pane", onclick: async () => {
           modal.done(null);
           try {
-            const a = await jpost("/api/agents", {});
+            const a = await OMP.createSession();
             addPane(a.id || (a.agent && a.agent.id));
           } catch (e) { OMP.toast("Could not start a session: " + (e.message || e), "error"); }
         } })));
@@ -206,7 +201,7 @@
     prefixTimer = setTimeout(() => {
       armed = false;
       // Bare Ctrl+B keeps its old meaning: sidebar toggle (panes closed).
-      if (!isActive()) {  b = $("#sidebar-hide"); if (b) b.click(); }
+      if (!isActive()) $("#sidebar-hide")?.click();
     }, PREFIX_MS);
   }
   function handleFollow(e) {

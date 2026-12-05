@@ -39,6 +39,15 @@ impl Runtime {
         }
         if st.delta_updates && kind == "message_update" {
             if let Some(obj) = frame.as_object_mut() {
+                if let Some(usage) = obj.get("message").and_then(|m| m.get("usage")) {
+                    if usage
+                        .get("output")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|n| n > 0)
+                    {
+                        obj.insert("liveUsage".into(), usage.clone());
+                    }
+                }
                 obj.remove("message");
                 if let Some(ev) = obj
                     .get_mut("assistantMessageEvent")
@@ -170,9 +179,10 @@ impl Runtime {
                             .find_map(|q| q.get("question").and_then(Value::as_str))
                     })
                     .map(str::to_string);
-                if let (Some(h), Some(m)) = (&self.herdr, message) {
-                    h.report(crate::herdr::State::Blocked, Some(&m));
-                } else if let Some(h) = &self.herdr {
+                let h = lock(&self.herdr).clone();
+                if let (Some(h), Some(m)) = (h.as_ref(), message) {
+                    h.report(crate::herdr::State::Blocked, Some(m.as_str()));
+                } else if let Some(h) = h {
                     h.report(crate::herdr::State::Blocked, Some("waiting for user input"));
                 }
             }
@@ -401,7 +411,7 @@ impl Runtime {
         if let Some(f) = failed.filter(|f| lock(&self.recovery).is_retryable(f)) {
             // Herdr: the retry saga holds the pane Blocked until the backoff
             // elapses and the run continues (AgentStart -> working).
-            if let Some(h) = &self.herdr {
+            if let Some(h) = lock(&self.herdr).clone() {
                 let msg = f.message.chars().take(200).collect::<String>();
                 h.report(crate::herdr::State::Blocked, Some(&msg));
             }

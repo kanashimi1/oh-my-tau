@@ -19,6 +19,7 @@ const CORE_TOOLS: &[&str] = &[
 ];
 const CODE_MODE_TOOLS: &[&str] = &[
     "eval",
+    "macro_step",
     "ask",
     "todo",
     "yield",
@@ -32,6 +33,19 @@ pub enum ToolProjection {
     Full,
     Core,
     CodeMode,
+}
+
+impl ToolProjection {
+    /// Whether this tool's full schema is serialized into the provider request.
+    /// Deferred tools remain registered and executable through the eval bridge.
+    #[must_use]
+    pub fn includes(self, name: &str) -> bool {
+        match self {
+            Self::Full => crate::tools::mcp::wire_includes(name),
+            Self::Core => is_core_tool(name),
+            Self::CodeMode => is_code_mode_tool(name),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -64,12 +78,8 @@ pub fn is_code_mode_tool(name: &str) -> bool {
     CODE_MODE_TOOLS.contains(&name)
 }
 
-fn project_core(tools: &mut Vec<ToolDefinition>) {
-    tools.retain(|tool| is_core_tool(&tool.name));
-}
-
-fn project_code_mode(tools: &mut Vec<ToolDefinition>) {
-    tools.retain(|tool| is_code_mode_tool(&tool.name));
+fn project(tools: &mut Vec<ToolDefinition>, projection: ToolProjection) {
+    tools.retain(|tool| projection.includes(&tool.name));
 }
 
 fn hash(value: &str) -> String {
@@ -143,10 +153,11 @@ pub fn wrap_stream(
         let extensions = extensions.clone();
         let base = base.clone();
         Box::pin(async move {
-            match projection {
-                ToolProjection::Full => {}
-                ToolProjection::Core => project_core(&mut context.tools),
-                ToolProjection::CodeMode => project_code_mode(&mut context.tools),
+            project(&mut context.tools, projection);
+            // Lazy MCP (`tools.mcpLazy` / `OMP_MCP_LAZY=1`): withhold not-yet-loaded
+            // `mcp__*` schemas from the provider list; the registry keeps them all.
+            if crate::tools::mcp::lazy_active() {
+                crate::tools::mcp::project_lazy(&mut context.tools);
             }
             audit(&context);
             if std::env::var("METHOD_PROVIDER_EVENTS").is_ok_and(|v| v == "1") {
@@ -176,7 +187,7 @@ mod tests {
                 parameters: json!({"type":"object"}),
             })
             .collect();
-        project_core(&mut tools);
+        project(&mut tools, ToolProjection::Core);
         assert_eq!(
             tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
             ["read", "eval", "wait"]
@@ -184,12 +195,13 @@ mod tests {
     }
 
     #[test]
-    fn code_mode_exposes_only_eval_and_session_control_tools() {
+    fn code_mode_exposes_eval_macro_step_and_session_control_tools() {
         let mut tools = [
             "read",
             "bash",
             "edit",
             "eval",
+            "macro_step",
             "ask",
             "todo",
             "yield",
@@ -207,11 +219,12 @@ mod tests {
             parameters: json!({"type":"object"}),
         })
         .collect();
-        project_code_mode(&mut tools);
+        project(&mut tools, ToolProjection::CodeMode);
         assert_eq!(
             tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
             [
                 "eval",
+                "macro_step",
                 "ask",
                 "todo",
                 "yield",

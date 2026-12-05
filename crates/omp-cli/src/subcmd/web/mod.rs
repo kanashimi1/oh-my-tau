@@ -33,6 +33,7 @@ mod assets;
 mod changes;
 mod desktop;
 pub(crate) mod detach;
+mod herdr;
 mod preview;
 mod search;
 mod sessions;
@@ -121,11 +122,12 @@ fn parse_args(args: &[String]) -> Result<Options> {
 struct Hub {
     exe: PathBuf,
     default_cwd: PathBuf,
-    port: u16,
+    addr: SocketAddr,
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     /// Last "show this agent" request (`POST /api/agents/<id>/focus`, from
     /// `omt` `/desktop`): `{id, ms}`; open pages navigate to newer ones.
     focus: Mutex<Option<Value>>,
+    herdr: Option<herdr::Roster>,
 }
 
 impl Hub {
@@ -222,13 +224,15 @@ async fn serve(opts: Options) -> Result<i32> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("bind {addr} (is another `omt web` running?)"))?;
-    let port = listener.local_addr()?.port();
+    let addr = listener.local_addr()?;
+    let port = addr.port();
     let hub = Arc::new(Hub {
         exe: std::env::current_exe().context("current exe")?,
         default_cwd: opts.cwd.clone(),
-        port,
+        addr,
         agents: Mutex::new(HashMap::new()),
         focus: Mutex::new(None),
+        herdr: addr.ip().is_loopback().then(herdr::Roster::default),
     });
     let adopted = adopt_detached(&hub).await;
     let shown_host = if addr.ip().is_unspecified() {
@@ -399,7 +403,7 @@ fn maps_json() -> Response<Body> {
             return error(
                 StatusCode::NOT_FOUND,
                 "maps.json not found — запусти hypertrail/compose_maps.py",
-            )
+            );
         }
     };
     match serde_json::from_slice::<Value>(&raw) {
@@ -446,12 +450,22 @@ fn percent_decode(text: &str) -> String {
 /// `Origin`, when sent, must match it (cross-site pages).
 fn same_origin(host: Option<&str>, origin: Option<&str>, port: u16) -> bool {
     let Some(host) = host else { return false };
-    let host_name = host.rsplit_once(':').map_or(host, |(h, _)| h);
-    let local = matches!(host_name, "127.0.0.1" | "localhost" | "[::1]");
-    let host_ok = local || host.ends_with(&format!(":{port}"));
+    let host_ok = local_host(host) || host.ends_with(&format!(":{port}"));
     let origin_ok =
         origin.is_none_or(|o| o == format!("http://{host}") || o == format!("https://{host}"));
     host_ok && origin_ok
+}
+
+fn local_host(host: &str) -> bool {
+    matches!(
+        host.rsplit_once(':').map_or(host, |(h, _)| h),
+        "127.0.0.1" | "localhost" | "[::1]"
+    )
+}
+
+fn local_json_request(req: &Request<Incoming>) -> bool {
+    let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+    header("host").is_some_and(local_host) && header("content-type") == Some("application/json")
 }
 
 async fn read_json(req: Request<Incoming>) -> Result<Value> {
@@ -471,9 +485,9 @@ async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     if method == Method::GET && path.starts_with("/preview/") {
-        return serve_preview(&req, &path, hub.port);
+        return serve_preview(&req, &path, hub.addr.port());
     }
-    if !same_origin(header("host"), header("origin"), hub.port) {
+    if !same_origin(header("host"), header("origin"), hub.addr.port()) {
         return error(StatusCode::FORBIDDEN, "cross-origin request rejected");
     }
     if let Some(id) = path.strip_prefix("/ws/") {
@@ -507,6 +521,93 @@ async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
             let focus = lock(&hub.focus).clone();
             json_response(StatusCode::OK, &json!({"agents": list, "focus": focus}))
         }
+        (&Method::GET, "/api/herdr/agents") => {
+            let snapshot = match &hub.herdr {
+                Some(roster) => roster.snapshot().await,
+                None => herdr::Snapshot::default(),
+            };
+            json_response(StatusCode::OK, &json!(snapshot))
+        }
+        (&Method::POST, "/api/herdr/prompt") => {
+            let (Some(roster), Some(pane)) = (&hub.herdr, query_param(&req, "pane")) else {
+                return error(StatusCode::NOT_FOUND, "No Herdr agent");
+            };
+            if !local_json_request(&req) {
+                return error(
+                    StatusCode::FORBIDDEN,
+                    "Herdr prompts require local JSON requests",
+                );
+            }
+            let body = match read_json(req).await {
+                Ok(body) => body,
+                Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid prompt JSON"),
+            };
+            let Some(text) = body.get("message").and_then(Value::as_str).filter(|text| {
+                !text.trim().is_empty()
+                    && text.len() <= 32 * 1024
+                    && !text
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            }) else {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "Expected a text message of at most 32 KiB",
+                );
+            };
+            match roster.prompt(&pane, text).await {
+                Ok(()) => json_response(StatusCode::OK, &json!({"submitted": true})),
+                Err(herdr::LiveError::Unavailable) => {
+                    error(StatusCode::NOT_FOUND, "Herdr agent is unavailable")
+                }
+                Err(herdr::LiveError::Rejected) => error(
+                    StatusCode::CONFLICT,
+                    "Agent is not ready for a prompt. If it needs input, respond in Herdr.",
+                ),
+                Err(herdr::LiveError::Unknown) => error(
+                    StatusCode::BAD_GATEWAY,
+                    "Herdr did not confirm delivery. Check the session before sending again.",
+                ),
+            }
+        }
+        (&Method::GET, "/api/herdr/activity") => {
+            let (Some(roster), Some(pane)) = (&hub.herdr, query_param(&req, "pane")) else {
+                return error(StatusCode::NOT_FOUND, "No Herdr agent");
+            };
+            match roster.activity(&pane).await {
+                Ok(text) => json_response(StatusCode::OK, &json!({"text": text})),
+                Err(_) => error(
+                    StatusCode::NOT_FOUND,
+                    "Herdr terminal activity is unavailable",
+                ),
+            }
+        }
+        (&Method::GET, "/api/herdr/session") => {
+            let (Some(roster), Some(pane)) = (&hub.herdr, query_param(&req, "pane")) else {
+                return error(StatusCode::NOT_FOUND, "No Herdr session");
+            };
+            let before = match query_param(&req, "before")
+                .map(|s| s.parse::<u64>())
+                .transpose()
+            {
+                Ok(value) => value,
+                Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid history cursor"),
+            };
+            match roster.history(&pane, before).await {
+                Ok(page) => json_response(StatusCode::OK, &json!(page)),
+                Err(herdr::HistoryError::Unavailable) => error(
+                    StatusCode::NOT_FOUND,
+                    "No session journal is available for this pane. Open the agent in Herdr.",
+                ),
+                Err(herdr::HistoryError::TooLarge) => error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "This session journal is too large to preview in Tau.",
+                ),
+                Err(herdr::HistoryError::Invalid) => error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Could not read the Herdr session journal. Try refreshing.",
+                ),
+            }
+        }
         (&Method::GET, "/api/search") => search::api(req).await,
         (_, p) if p.starts_with("/api/changes") => changes::api(req).await,
         (_, p) if p.starts_with("/api/terminal/") => terminal::api(req).await,
@@ -528,6 +629,10 @@ async fn route(hub: Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
             }
         }
         (&Method::GET, "/api/export") => export(query_param(&req, "session")),
+        (&Method::POST, "/api/transcribe/warmup") => match stt::warmup().await {
+            Ok(v) => json_response(StatusCode::OK, &v),
+            Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
+        },
         (&Method::POST, "/api/transcribe") => transcribe(req).await,
         (_, "/api/preview/info" | "/api/preview/office" | "/api/open") => preview_api(req).await,
         (&Method::POST, "/api/uploads") => upload_file(req).await,
@@ -577,6 +682,7 @@ async fn rename_session_route(req: Request<Incoming>) -> Response<Body> {
 }
 
 async fn create_agent(hub: &Arc<Hub>, req: Request<Incoming>) -> Response<Body> {
+    let local = local_json_request(&req);
     let body = match read_json(req).await {
         Ok(v) => v,
         Err(e) => return error(StatusCode::BAD_REQUEST, &format!("{e:#}")),
@@ -607,21 +713,60 @@ async fn create_agent(hub: &Arc<Hub>, req: Request<Incoming>) -> Response<Body> 
                 return error(
                     StatusCode::BAD_REQUEST,
                     &format!("invalid approvalMode {m:?}: expected always-ask, write or yolo"),
-                )
+                );
             }
         },
         None => None,
     };
+    // Also for a resumed session: the pane attaches to the agent by id and
+    // shows whatever session file the agent holds.
+    let open_herdr = body.get("openHerdr").and_then(Value::as_bool) == Some(true);
+    if open_herdr && !local {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Opening Herdr requires a local JSON request",
+        );
+    }
     let spec = Spawn {
         cwd,
         resume,
         model: text("model"),
         approval_mode,
         role: text("role"),
-        worktree: body.get("worktree").and_then(Value::as_bool).unwrap_or(false),
+        worktree: body
+            .get("worktree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     };
     match hub.spawn(spec).await {
-        Ok(agent) => json_response(StatusCode::OK, &agent.info_json()),
+        Ok(agent) => {
+            let mut info = agent.info_json();
+            if open_herdr {
+                let result = match &hub.herdr {
+                    Some(roster) => {
+                        roster
+                            .open_attachment(&hub.exe, hub.addr, &agent.cwd, &agent.id)
+                            .await
+                    }
+                    None => Err("Herdr is only available on the local Tau service"),
+                };
+                match result {
+                    Ok(pane) => {
+                        info["herdrPane"] = json!(pane);
+                        // The pane shows this agent: make the agent hold it
+                        // (state, session, resume). The child answers on its
+                        // own; a failure there only costs the live status.
+                        if let Some(bin) = herdr::herdr_bin() {
+                            let frame = json!({"id": "__web_herdr", "type": "bind_herdr_pane",
+                                               "pane": pane, "herdrBin": bin.display().to_string()});
+                            let _ = agent.send_line(&frame.to_string()).await;
+                        }
+                    }
+                    Err(reason) => info["herdrError"] = json!(reason),
+                }
+            }
+            json_response(StatusCode::OK, &info)
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
     }
 }
@@ -710,10 +855,11 @@ async fn preview_api(req: Request<Incoming>) -> Response<Body> {
     }
 }
 
-/// Dictation: raw audio body (`?ext=webm&lang=ru`) → `{text, language}`.
+/// Dictation: raw audio body (`?ext=wav&lang=ru&partial=1`) → `{text, language}`.
 async fn transcribe(req: Request<Incoming>) -> Response<Body> {
     let ext = query_param(&req, "ext").unwrap_or_else(|| "webm".to_owned());
     let lang = query_param(&req, "lang").filter(|l| !l.is_empty() && l != "auto");
+    let partial = query_param(&req, "partial").is_some_and(|v| v == "1");
     let body = match http_body_util::Limited::new(req.into_body(), stt::MAX_AUDIO)
         .collect()
         .await
@@ -724,7 +870,7 @@ async fn transcribe(req: Request<Incoming>) -> Response<Body> {
     if body.is_empty() {
         return error(StatusCode::BAD_REQUEST, "empty recording");
     }
-    match stt::transcribe(&body, &ext, lang.as_deref()).await {
+    match stt::transcribe(&body, &ext, lang.as_deref(), partial).await {
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(e) => error(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
     }
@@ -816,6 +962,36 @@ fn websocket(hub: &Hub, req: Request<Incoming>, id: &str) -> Response<Body> {
 /// the network layer, so an otherwise idle socket (agent parked waiting for
 /// subagents) keeps traffic flowing and a half-open peer is noticed on send.
 const WS_PING_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+const WS_BATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
+const WS_BATCH_MAX_FRAMES: usize = 64;
+const WS_BATCH_MAX_BYTES: usize = 256 * 1024;
+
+fn ws_immediate(frame: &str) -> bool {
+    [
+        "\"type\":\"message_end\"",
+        "\"type\":\"agent_end\"",
+        "\"type\":\"prompt_result\"",
+        "\"type\":\"error\"",
+        "\"type\":\"web_error\"",
+        "\"type\":\"web_lagged\"",
+        "\"type\":\"web_agent_exit\"",
+    ]
+    .iter()
+    .any(|kind| frame.contains(kind))
+}
+
+fn take_ws_batch(frames: &mut Vec<String>, bytes: &mut usize) -> Option<String> {
+    if frames.is_empty() {
+        return None;
+    }
+    let mut payload = String::with_capacity(*bytes + 32);
+    payload.push_str("{\"type\":\"web_batch\",\"frames\":[");
+    payload.push_str(&frames.join(","));
+    payload.push_str("]}");
+    frames.clear();
+    *bytes = 0;
+    Some(payload)
+}
 
 /// Pump one browser socket <-> one agent until either side ends. Every close
 /// is logged to stderr (journal) with its reason, age and frame counts.
@@ -827,12 +1003,18 @@ async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::U
     let (mut sink, mut stream) = ws.split();
     let hello = json!({"type": "web_attached", "agent": agent.info_json()});
     if sink.send(Message::text(hello.to_string())).await.is_err() {
-        eprintln!("omt web: ws close agent={} reason=hello send failed", agent.id);
+        eprintln!(
+            "omt web: ws close agent={} reason=hello send failed",
+            agent.id
+        );
         return;
     }
     for frame in agent.replay_frames() {
         if sink.send(Message::text(frame.to_string())).await.is_err() {
-            eprintln!("omt web: ws close agent={} reason=replay send failed", agent.id);
+            eprintln!(
+                "omt web: ws close agent={} reason=replay send failed",
+                agent.id
+            );
             return;
         }
     }
@@ -843,26 +1025,72 @@ async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::U
             ))
             .await;
     }
-    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + WS_PING_EVERY, WS_PING_EVERY);
+    let mut ping =
+        tokio::time::interval_at(tokio::time::Instant::now() + WS_PING_EVERY, WS_PING_EVERY);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut batch = Vec::new();
+    let mut batch_bytes = 0usize;
+    let mut out_batches = 0u64;
+    let mut flush =
+        tokio::time::interval_at(tokio::time::Instant::now() + WS_BATCH_EVERY, WS_BATCH_EVERY);
+    flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let reason: String = loop {
         tokio::select! {
             frame = rx.recv() => match frame {
                 Ok(line) => {
-                    if sink.send(Message::text(line.to_string())).await.is_err() {
-                        break "send to browser failed".to_string();
-                    }
                     out_frames += 1;
+                    let immediate = ws_immediate(&line);
+                    let text = line.to_string();
+                    if immediate {
+                        if let Some(payload) = take_ws_batch(&mut batch, &mut batch_bytes) {
+                            out_batches += 1;
+                            if sink.send(Message::text(payload)).await.is_err() {
+                                break "send to browser failed".to_string();
+                            }
+                        }
+                        if sink.send(Message::text(text)).await.is_err() {
+                            break "send to browser failed".to_string();
+                        }
+                    } else {
+                        batch_bytes += text.len() + 1;
+                        batch.push(text);
+                        if batch.len() >= WS_BATCH_MAX_FRAMES || batch_bytes >= WS_BATCH_MAX_BYTES {
+                            if let Some(payload) = take_ws_batch(&mut batch, &mut batch_bytes) {
+                                out_batches += 1;
+                                if sink.send(Message::text(payload)).await.is_err() {
+                                    break "send to browser failed".to_string();
+                                }
+                            }
+                        }
+                    }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     lagged_total += n;
+                    if let Some(payload) = take_ws_batch(&mut batch, &mut batch_bytes) {
+                        out_batches += 1;
+                        if sink.send(Message::text(payload)).await.is_err() {
+                            break "send to browser failed (lag note)".to_string();
+                        }
+                    }
                     let note = json!({"type": "web_lagged", "skipped": n});
                     if sink.send(Message::text(note.to_string())).await.is_err() {
                         break "send to browser failed (lag note)".to_string();
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    if let Some(payload) = take_ws_batch(&mut batch, &mut batch_bytes) {
+                        out_batches += 1;
+                        let _ = sink.send(Message::text(payload)).await;
+                    }
                     break "agent event channel closed".to_string();
+                }
+            },
+            _ = flush.tick(), if !batch.is_empty() => {
+                if let Some(payload) = take_ws_batch(&mut batch, &mut batch_bytes) {
+                    out_batches += 1;
+                    if sink.send(Message::text(payload)).await.is_err() {
+                        break "batched send to browser failed".to_string();
+                    }
                 }
             },
             _ = ping.tick() => {
@@ -894,11 +1122,12 @@ async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::U
         }
     };
     eprintln!(
-        "omt web: ws close agent={} reason={} age={}s out={} in={} lagged={}",
+        "omt web: ws close agent={} reason={} age={}s out={} batches={} in={} lagged={}",
         agent.id,
         reason,
         started.elapsed().as_secs(),
         out_frames,
+        out_batches,
         in_frames,
         lagged_total
     );
@@ -907,6 +1136,23 @@ async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn websocket_batches_preserve_order_and_bound_payloads() {
+        let mut frames = vec!["{\"type\":\"one\"}".into(), "{\"type\":\"two\"}".into()];
+        let mut bytes = 31usize;
+        let payload = take_ws_batch(&mut frames, &mut bytes).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(value["type"], "web_batch");
+        assert_eq!(value["frames"][0]["type"], "one");
+        assert_eq!(value["frames"][1]["type"], "two");
+        assert!(frames.is_empty());
+        assert_eq!(bytes, 0);
+        assert!(take_ws_batch(&mut frames, &mut bytes).is_none());
+        assert!(ws_immediate("{\"type\":\"message_end\"}"));
+        assert!(ws_immediate("{\"type\":\"error\"}"));
+        assert!(!ws_immediate("{\"type\":\"message_update\"}"));
+    }
 
     #[test]
     fn cross_site_pages_cannot_drive_the_agent() {

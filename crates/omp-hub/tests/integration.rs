@@ -461,3 +461,114 @@ async fn orphaned_hub_exits_once_its_dir_is_gone_and_clients_left() {
     drop(c);
     assert_eq!(exit_of(task).await, ServeExit::Orphaned);
 }
+
+/// Linux: the scheduler state letter of `pid` (`Z` for a zombie), `None`
+/// once it is gone from the process table.
+#[cfg(target_os = "linux")]
+fn proc_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_comm = stat.rsplit_once(") ")?;
+    after_comm.1.chars().next()
+}
+
+/// Wait for `pid` to leave the process table; a zombie on the way fails.
+#[cfg(target_os = "linux")]
+async fn assert_collected(pid: u32) {
+    let mut state = Some('R');
+    for _ in 0..300 {
+        state = proc_state(pid);
+        assert_ne!(
+            state,
+            Some('Z'),
+            "auto-started daemon {pid} was left as a zombie"
+        );
+        if state.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state, None, "auto-started daemon {pid} was not collected");
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn assert_collected(_pid: u32) {}
+
+/// A daemon this process auto-started is collected when it exits. It used
+/// to stay a zombie: one per attempt, for the life of the process.
+#[tokio::test]
+async fn auto_started_daemon_is_collected_once_it_exits() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new().unwrap();
+    let hub = HubDir::explicit(dir.path().join("hub"), None);
+    let exe = dir.path().join("daemon");
+    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    let mut perms = std::fs::metadata(&exe).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&exe, perms).unwrap();
+
+    let Some(pid) = omp_hub::server::spawn_detached(&hub, &exe).unwrap() else {
+        panic!("nothing serves this hub, so the helper starts the daemon");
+    };
+    assert_collected(pid).await;
+}
+
+/// A running server owns its socket path. A client whose connect failed (a
+/// full listen backlog refuses one) must not take it for dead, delete the
+/// path and start a second server: the live hub would be unreachable for
+/// good, and every later client would spawn one that cannot take the lock.
+#[tokio::test]
+async fn auto_start_leaves_a_running_hub_and_its_socket_alone() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = TempDir::new().unwrap();
+    let hub = HubDir::explicit(dir.path().join("hub"), None);
+    let task = spawn_serve_with(&hub, None);
+    let owner = connect(&hub).await;
+    owner.hello("socket-owner", 0).await.unwrap();
+    let inode = std::fs::symlink_metadata(&hub.sock).unwrap().ino();
+    // Nothing could be started from this path: a helper that tried would fail.
+    let missing = dir.path().join("no-such-omt");
+    assert_eq!(
+        omp_hub::server::spawn_detached(&hub, &missing).unwrap(),
+        None
+    );
+    let after = std::fs::symlink_metadata(&hub.sock).unwrap();
+    assert_eq!(
+        after.ino(),
+        inode,
+        "the socket of the running hub was deleted"
+    );
+    // Still reachable under that path; a late client needs no auto-start.
+    let late = connect(&hub).await;
+    late.hello("late-client", 0).await.unwrap();
+    drop(late);
+    drop(owner);
+    task.abort();
+}
+
+/// Registered agents keep the hub up, so a deleted socket file is bound
+/// again instead of staying gone: clients need that path to reach them.
+#[tokio::test]
+async fn hub_binds_its_socket_again_when_it_is_deleted_under_registered_agents() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = TempDir::new().unwrap();
+    let hub = HubDir::explicit(dir.path().join("hub"), None);
+    // Idle limit disabled: only the orphan rule could end it.
+    let task = spawn_serve_with(&hub, None);
+    let agent = connect(&hub).await;
+    agent.hello("kept-agent", 0).await.unwrap();
+    let before = std::fs::symlink_metadata(&hub.sock).unwrap().ino();
+    std::fs::remove_file(&hub.sock).unwrap();
+    // Longer than one watchdog tick (2 s).
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!task.is_finished(), "hub exited under a registered agent");
+    let after = std::fs::symlink_metadata(&hub.sock)
+        .expect("the socket path was not bound again")
+        .ino();
+    assert_ne!(after, before);
+    // It is this hub, not a stale file: a new client joins without any auto-start.
+    let late = connect(&hub).await;
+    late.hello("late-agent", 0).await.unwrap();
+    drop(late);
+    drop(agent);
+    task.abort();
+}

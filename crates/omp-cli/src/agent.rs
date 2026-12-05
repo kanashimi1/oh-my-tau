@@ -121,10 +121,14 @@ pub fn system_prompt(
 /// `tools.codeMode`; schemas come from `tool.describe` on demand.
 #[must_use]
 pub fn deferred_tools_note(deferred: &[String]) -> String {
-    format!(
+    let mut note = format!(
         "Deferred tools (not in the tool list; call from an eval cell: `await tool.<name>(args)`, schema via `tool.describe({{name}})`, all via `tool.list()`): {}.",
         deferred.join(", ")
-    )
+    );
+    if deferred.iter().any(|name| name == "macro_step") {
+        note.push_str(" For Rust `unused_imports`, prefer `await tool.macro_step({playbook: \"rust_unused_imports\", path: \"<cargo crate>\"})`: it applies only rustc MachineApplicable suggestions and returns clean/stuck.");
+    }
+    note
 }
 
 const CODE_MODE_PROMPT: &str = r#"Code mode is enabled. Use eval for file, shell, search, and platform operations. Batch independent calls with Promise.all in JavaScript; filter or slice raw results inside the cell and return only a small digest (2-4 fields), never raw files or full test/build output.
@@ -167,7 +171,8 @@ pub async fn build_agent(
     ext_hooks: Option<&Arc<crate::ext::Extensions>>,
     sysprompt_opts: &crate::sysprompt::Options,
     context_strategy: crate::context::Kind,
-) -> Result<(Agent, Target)> {
+    context_variant: Option<&serde_json::Value>,
+) -> Result<(Agent, Target, crate::methodology::ToolProjection)> {
     let agent_model: pa_agent::types::Model = json_round_trip(&selected.model)
         .context("model does not convert to the agent model shape")?;
     let settings = omp_settings::Settings::load(cwd);
@@ -177,8 +182,27 @@ pub async fn build_agent(
     if let Some(csv) = sysprompt_opts.tools_csv.as_deref() {
         crate::tools::mcp::set_requested_tools(csv);
     }
+    // Profile / lazy-MCP switchboard, computed before tool assembly. An
+    // explicit `--tools <csv>` list wins over both the profiles and lazy MCP.
+    let explicit_tools = sysprompt_opts.tools_csv.is_some();
+    let code_mode = !explicit_tools && settings.get_bool("tools.codeMode").unwrap_or(true);
+    let core_profile = !explicit_tools && crate::methodology::core_profile_requested();
+    // Lazy MCP opt-in (Full-profile sessions only: under `tools.codeMode` /
+    // core the existing deferred-tools mechanism already keeps MCP reachable
+    // through the eval bridge). Registry/discovery are unchanged; only the
+    // provider-facing list is withheld until `load_tools` selects tools.
+    let mcp_lazy = !explicit_tools
+        && !code_mode
+        && !core_profile
+        && crate::tools::mcp::lazy_requested(&settings);
+    crate::tools::mcp::set_lazy(mcp_lazy);
     tools.extend(crate::tools::mcp::mcp_tools(cwd).await);
     tools.extend(crate::tools::wasm::wasm_tools(cwd));
+    if mcp_lazy {
+        if let Some(load_tools) = crate::tools::mcp::load_tools_tool() {
+            tools.push(load_tools);
+        }
+    }
     // Hidden tools (TS `HIDDEN_TOOLS`): the active legs (think) are appended
     // after the built-ins; a `--tools <csv>` list admits hidden names too
     // (subagent runs carry `yield` in their csv), like TS's requestedTools
@@ -209,11 +233,8 @@ pub async fn build_agent(
     let mut prompt = system_prompt(cwd, sysprompt_opts, &hidden);
     crate::tools::set_session_jobs(session_jobs);
     tools.extend(hidden);
-    let explicit_tools = sysprompt_opts.tools_csv.is_some();
-    let code_mode = !explicit_tools && settings.get_bool("tools.codeMode").unwrap_or(true);
-    let core_profile = !explicit_tools && crate::methodology::core_profile_requested();
     if code_mode || core_profile {
-        let deferred: Vec<String> = tools
+        let deferred_tools: Vec<&Arc<dyn AgentTool>> = tools
             .iter()
             .filter(|tool| {
                 if code_mode {
@@ -222,6 +243,9 @@ pub async fn build_agent(
                     !crate::methodology::is_core_tool(tool.name())
                 }
             })
+            .collect();
+        let deferred: Vec<String> = deferred_tools
+            .iter()
             .map(|tool| tool.name().to_string())
             .collect();
         if code_mode {
@@ -230,15 +254,26 @@ pub async fn build_agent(
         }
         if !deferred.is_empty() {
             prompt.push_str("\n\n");
-            prompt.push_str(&deferred_tools_note(&deferred));
+            prompt.push_str(&crate::tool_catalog::deferred_note(
+                crate::tool_catalog::catalog_requested(),
+                &deferred_tools,
+            ));
         }
     }
+    if let Some(note) = crate::tools::mcp::catalog_note() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&note);
+    }
     let ctx = (context_strategy != crate::context::Kind::Append).then(|| {
-        let policy = crate::context_policy::Policy::resolve(&settings, &|k| std::env::var(k).ok())
-            .unwrap_or_else(|e| {
-                tracing::warn!("{e}; context policy disabled");
-                None
-            });
+        let policy = crate::context_policy::Policy::resolve_with_variant(
+            &settings,
+            &|k| std::env::var(k).ok(),
+            context_variant,
+        )
+        .unwrap_or_else(|e| {
+            tracing::warn!("{e}; context policy disabled");
+            None
+        });
         crate::context::Shared::with_policy(
             context_strategy,
             crate::context::Limits::from_settings(&settings),
@@ -252,6 +287,13 @@ pub async fn build_agent(
     let tools = match crate::approval::Gate::get() {
         Some(gate) => gate.wrap_tools(tools),
         None => tools,
+    };
+    let tool_projection = if code_mode {
+        crate::methodology::ToolProjection::CodeMode
+    } else if core_profile {
+        crate::methodology::ToolProjection::Core
+    } else {
+        crate::methodology::ToolProjection::Full
     };
     let target: Target = Arc::new(RwLock::new(Some(ProviderTarget {
         api_key: selected.api_key,
@@ -307,13 +349,7 @@ pub async fn build_agent(
         }),
         stream_fn: Some(crate::methodology::wrap_stream(
             switchable_stream_fn(target.clone()),
-            if code_mode {
-                crate::methodology::ToolProjection::CodeMode
-            } else if core_profile {
-                crate::methodology::ToolProjection::Core
-            } else {
-                crate::methodology::ToolProjection::Full
-            },
+            tool_projection,
             ext_hooks.cloned(),
         )),
         transform_context,
@@ -323,7 +359,7 @@ pub async fn build_agent(
         after_tool_call,
         ..AgentOptions::default()
     });
-    Ok((agent, target))
+    Ok((agent, target, tool_projection))
 }
 
 /// Concatenated text of the last assistant message, plus its error (if any).

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::prompt::AUTO_CONTINUE_PROMPT;
 use super::session::seed_resumed_message;
-use super::usage::prompt_overhead_chars;
+use super::usage::prompt_overhead;
 use super::{lock, rss_kb, CmdError, CompactionHooks, Runtime};
 
 /// Adapts [`CompactionHooks`] to the per-compaction [`crate::compact::CompactHook`] (adds the branch).
@@ -39,6 +39,13 @@ impl Runtime {
     #[allow(dead_code)]
     pub fn set_summarizer(&self, f: Option<crate::compact::SummarizeFn>) {
         *lock(&self.summarizer) = f;
+    }
+
+    /// Override the `OMP_TRAJECTORY_SQUASH` gate for this runtime (`None`:
+    /// defer to the environment).
+    #[allow(dead_code)]
+    pub fn set_trajectory_squash(&self, enabled: Option<bool>) {
+        *lock(&self.trajectory_squash) = enabled;
     }
 
     async fn summarizer(&self) -> Result<crate::compact::Summarizer> {
@@ -201,8 +208,12 @@ impl Runtime {
         let (non_message_tokens, model_id) = {
             let (st, _) = self.agent.status().await;
             (
-                u64::try_from(prompt_overhead_chars(&st.system_prompt, &st.tools).div_ceil(4))
-                    .unwrap_or(0),
+                u64::try_from(
+                    prompt_overhead(&st.system_prompt, &st.tools, self.tool_projection)
+                        .wire_chars
+                        .div_ceil(4),
+                )
+                .unwrap_or(0),
                 st.model.id,
             )
         };
@@ -238,6 +249,7 @@ impl Runtime {
             context_window: Some(self.live_window()).filter(|w| *w > 0),
             custom_instructions,
             non_message_tokens,
+            trajectory_squash: *lock(&self.trajectory_squash),
             hook: bridge
                 .as_ref()
                 .map(|b| b as &dyn crate::compact::CompactHook),
@@ -505,6 +517,7 @@ mod compaction_guard_tests {
             dir.path().to_path_buf(),
             persist,
             tx,
+            crate::methodology::ToolProjection::Full,
         )
         .await;
         std::mem::forget(provider);

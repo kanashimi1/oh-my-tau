@@ -58,6 +58,7 @@ pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const RUNNER_SCRIPT: &str = include_str!("runner.py");
 
 pub mod js;
+pub mod parallel;
 
 /// Bridge between a running cell and the host process: the cell-side preludes
 /// emit `host` frames (`{"type":"host","id":"<cellId>:<n>","op","args","wait"}`)
@@ -66,6 +67,12 @@ pub mod js;
 /// This is the NDJSON stand-in for omp's loopback HTTP bridges
 /// (`eval/py/tool-bridge.ts` et al.); op names and `args`/`result` JSON shapes
 /// are verbatim TS bridge payloads.
+///
+/// Implementors must tolerate concurrent `call` invocations: the JS kernel
+/// dispatches independent read-only frames (`Promise.all` batches) to `call`
+/// on joined scoped threads — see [`parallel`]. The `Send + Sync` supertrait
+/// bounds already require `&self` access to be thread-safe; replies are
+/// written back in frame order under the kernel's process lock.
 pub trait HostBridge: Send + Sync {
     /// Blocking request from the running cell. `Err(message)` is raised in
     /// the cell as `OmpHostError` (Python) / a rejected `Error` (JS).
@@ -110,6 +117,17 @@ pub struct ExecOptions<'a> {
     pub bridge: Option<&'a dyn HostBridge>,
     /// Optional cooperative cancel, polled while the cell runs.
     pub cancel: Option<CancelToken>,
+    /// Streaming output consumer. When set, output is delivered here instead
+    /// of being accumulated in `CellResult::output`; displays stay in the result.
+    pub output_sink: Option<&'a dyn Fn(&str)>,
+}
+
+fn emit_output(output: &mut String, opts: &ExecOptions<'_>, text: &str) {
+    if let Some(sink) = opts.output_sink {
+        sink(text);
+    } else {
+        output.push_str(text);
+    }
 }
 
 /// Terminal status of one executed cell.
@@ -725,13 +743,13 @@ impl PythonKernel {
             match self.recv(deadline, &id, cancel.as_ref()) {
                 Ok(frame) => match frame {
                     Frame::Stdout { data, .. } | Frame::Stderr { data, .. } => {
-                        output.push_str(&data);
+                        emit_output(&mut output, opts, &data);
                     }
                     Frame::Result { bundle, .. } => {
                         if let Some(Value::String(text)) = bundle.get("text/plain") {
-                            output.push_str(text);
+                            emit_output(&mut output, opts, text);
                             if !text.ends_with('\n') {
-                                output.push('\n');
+                                emit_output(&mut output, opts, "\n");
                             }
                         }
                     }
@@ -789,8 +807,8 @@ impl PythonKernel {
                     } => {
                         status = CellStatus::Error;
                         // omp kernel-base: traceback lines joined by \n + trailing \n
-                        output.push_str(&traceback.join("\n"));
-                        output.push('\n');
+                        emit_output(&mut output, opts, &traceback.join("\n"));
+                        emit_output(&mut output, opts, "\n");
                         error = Some(KernelError {
                             name: ename,
                             value: evalue,

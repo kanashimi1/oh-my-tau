@@ -158,6 +158,9 @@ pub async fn serve(hub: &HubDir) -> Result<ServeExit> {
 /// registered) and no pane delivery is in flight, it returns
 /// [`ServeExit::Orphaned`] as soon as its dir or socket file is gone or
 /// replaced, and [`ServeExit::Idle`] after `idle_exit` (`None`: never).
+/// A socket file that merely vanished under registered agents is bound
+/// again: those agents are still served, and every new client needs that
+/// path.
 ///
 /// # Errors
 /// Lock held, socket bind, or store open failures.
@@ -174,15 +177,17 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
         .try_lock()
         .map_err(|e| anyhow::anyhow!("hub already running ({}: {e})", lock_path.display()))?;
 
+    // Only now that the lock is held is a leftover socket file known to be
+    // stale: a live server holds the lock until it exits.
     if hub.sock.exists() {
         std::fs::remove_file(&hub.sock).context("remove stale hub socket")?;
     }
     if let Some(parent) = hub.sock.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let listener =
+    let mut listener =
         UnixListener::bind(&hub.sock).with_context(|| format!("bind {}", hub.sock.display()))?;
-    let sock_ino = std::fs::symlink_metadata(&hub.sock).ok().map(|m| m.ino());
+    let mut sock_ino = socket_inode(&hub.sock);
     let server = Arc::new(Server {
         store: Arc::new(Store::open(&hub.dir)?),
         registry: Registry::default(),
@@ -214,14 +219,60 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
     );
     watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let exit = loop {
+        match accept_pass(listener, &server, hub, sock_ino, &mut watch, idle_exit).await {
+            Pass::Exit(reason) => break reason,
+            Pass::Rebound(rebound) => {
+                listener = rebound;
+                sock_ino = socket_inode(&hub.sock);
+                tracing::warn!(sock = %hub.sock.display(), "hub socket path was deleted under registered agents; bound again");
+            }
+        }
+    };
+    sweeper.abort();
+    if sock_ino.is_some_and(|ino| socket_inode(&hub.sock) == Some(ino)) {
+        let _ = std::fs::remove_file(&hub.sock);
+    }
+    tracing::info!(?exit, dir = %hub.dir.display(), "hub exiting");
+    Ok(exit)
+}
+
+/// Inode of the socket file, `None` when there is none.
+fn socket_inode(sock: &Path) -> Option<u64> {
+    std::fs::symlink_metadata(sock).ok().map(|m| m.ino())
+}
+
+/// How one pass of the accept loop ended.
+enum Pass {
+    /// The exit rule fired.
+    Exit(ServeExit),
+    /// The listen path was deleted under registered agents; serving
+    /// continues on a listener bound to that path again.
+    Rebound(UnixListener),
+}
+
+/// Accept connections on `listener` until the exit rule fires, checking it
+/// on every `watch` tick. `sock_ino` is the inode `listener` is reachable
+/// under; a [`Pass::Rebound`] changes it.
+async fn accept_pass(
+    listener: UnixListener,
+    server: &Arc<Server>,
+    hub: &HubDir,
+    sock_ino: Option<u64>,
+    watch: &mut tokio::time::Interval,
+    idle_exit: Option<Duration>,
+) -> Pass {
+    loop {
         tokio::select! {
             accepted = listener.accept() => {
                 if let Ok((stream, _)) = accepted {
-                    spawn_conn(&server, stream);
+                    spawn_conn(server, stream);
                 }
             }
             _ = watch.tick() => {
-                let Some(reason) = exit_reason(&server, hub, sock_ino, idle_exit) else {
+                if let Some(rebound) = rebind_lost_path(server, hub) {
+                    return Pass::Rebound(rebound);
+                }
+                let Some(reason) = exit_reason(server, hub, sock_ino, idle_exit) else {
                     continue;
                 };
                 // A client that connected right before the decision: serve
@@ -229,21 +280,45 @@ pub async fn serve_with(hub: &HubDir, idle_exit: Option<Duration>) -> Result<Ser
                 if let Ok(Ok((stream, _))) =
                     tokio::time::timeout(Duration::ZERO, listener.accept()).await
                 {
-                    spawn_conn(&server, stream);
+                    spawn_conn(server, stream);
                     continue;
                 }
-                break reason;
+                drop(listener);
+                return Pass::Exit(reason);
             }
         }
-    };
-    sweeper.abort();
-    if sock_ino.is_some() && std::fs::symlink_metadata(&hub.sock).ok().map(|m| m.ino()) == sock_ino
-    {
-        let _ = std::fs::remove_file(&hub.sock);
     }
-    drop(listener);
-    tracing::info!(?exit, dir = %hub.dir.display(), "hub exiting");
-    Ok(exit)
+}
+
+/// Bind `hub.sock` again when the file was deleted while agents are
+/// registered. Every new client needs that path: while it is gone each one
+/// mistakes the hub for dead and auto-starts a second server that cannot
+/// take the lock. Nothing is done while nothing is registered (an
+/// unreachable idle hub is [`ServeExit::Orphaned`]) or when another file
+/// took the path (a replacement is not ours to remove). A bind failure is
+/// retried on the next tick, so one bad tick never stops the server.
+fn rebind_lost_path(server: &Server, hub: &HubDir) -> Option<UnixListener> {
+    if server.registry.endpoints.lock().is_empty()
+        || !hub.dir.is_dir()
+        || !hub.sock.parent().is_none_or(Path::is_dir)
+    {
+        return None;
+    }
+    match std::fs::symlink_metadata(&hub.sock) {
+        Ok(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(error = %e, sock = %hub.sock.display(), "hub socket path is unreadable; retrying next tick");
+            return None;
+        }
+    }
+    match UnixListener::bind(&hub.sock) {
+        Ok(listener) => Some(listener),
+        Err(e) => {
+            tracing::warn!(error = %e, sock = %hub.sock.display(), "binding the deleted hub socket again failed; retrying next tick");
+            None
+        }
+    }
 }
 
 fn spawn_conn(server: &Arc<Server>, stream: UnixStream) {
@@ -798,14 +873,32 @@ async fn dispatch_request(
     }
 }
 
-/// Start the hub as a detached child (auto-start helper for clients; same
-/// pattern as the ext-host shared daemon in `crates/omp-ext/src/host.rs`):
-/// under a spawn lock, drop a stale socket, spawn, then wait for the
-/// socket to answer.
+/// How long [`spawn_detached`] waits for the spawn lock of other clients.
+const SPAWN_LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// Start the hub as a detached child (auto-start helper for clients).
+///
+/// The spawn lock serializes the clients that try at once. The hub's own
+/// instance lock (`<dir>/hub.lock`) then says whether a server is already
+/// running, because a live server holds it until it exits. Only when nobody
+/// does is `exe hub serve` started, and `None` means a server is
+/// running. Nothing here touches the socket path: the daemon removes a
+/// leftover file itself once it holds the lock, and a running server binds
+/// a deleted path again. A client that deleted it would make a live hub
+/// unreachable for good and start a second server that cannot take the lock.
+///
+/// The child is waited for on a thread of its own: a daemon that is started
+/// and forgotten is still a child of this process, and a child nothing
+/// waits for stays a zombie for as long as the parent lives.
 ///
 /// # Errors
-/// Directory creation or daemon spawn failures.
-pub fn spawn_detached(hub: &HubDir, exe: &Path) -> Result<()> {
+/// Directory creation, lock, log, or daemon spawn failures.
+///
+/// # Returns
+/// The pid of the daemon started here; `None` when a server is already
+/// running (nothing spawned, the socket path untouched).
+pub fn spawn_detached(hub: &HubDir, exe: &Path) -> Result<Option<u32>> {
+    use std::fs::TryLockError;
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -813,19 +906,47 @@ pub fn spawn_detached(hub: &HubDir, exe: &Path) -> Result<()> {
         .create(&hub.dir)?;
     let mut lock_path = hub.sock.as_os_str().to_owned();
     lock_path.push(".spawn.lock");
-    let lock_file = std::fs::OpenOptions::new()
+    let spawn_lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(&lock_path)?;
-    for _ in 0..300 {
-        if lock_file.try_lock().is_ok() {
-            break;
+        .open(&lock_path)
+        .with_context(|| format!("open {}", lock_path.display()))?;
+    let deadline = Instant::now() + SPAWN_LOCK_WAIT;
+    let _spawn_lock = loop {
+        match spawn_lock.try_lock() {
+            Ok(()) => break spawn_lock,
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(TryLockError::WouldBlock) => {
+                anyhow::bail!(
+                    "another client is starting the hub ({})",
+                    lock_path.display()
+                )
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("lock {}", lock_path.display()));
+            }
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if hub.sock.exists() {
-        std::fs::remove_file(&hub.sock).ok();
+    };
+    {
+        let instance_path = hub.dir.join("hub.lock");
+        let instance = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&instance_path)
+            .with_context(|| format!("open {}", instance_path.display()))?;
+        match instance.try_lock() {
+            // Nobody serves this hub. Released here and now, before the
+            // daemon takes it.
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("lock {}", instance_path.display()));
+            }
+        }
     }
     let log_out = std::fs::OpenOptions::new()
         .create(true)
@@ -842,12 +963,24 @@ pub fn spawn_detached(hub: &HubDir, exe: &Path) -> Result<()> {
         .stderr(Stdio::from(log_err))
         .spawn()
         .with_context(|| format!("spawn {} hub serve", exe.display()))?;
-    // Keep the child handle alive so the client does not reap it.
-    SPAWNED_CHILDREN.lock().push(child);
-    Ok(())
+    let pid = child.id();
+    reap_when_done(child);
+    Ok(Some(pid))
 }
 
-static SPAWNED_CHILDREN: Mutex<Vec<std::process::Child>> = Mutex::new(Vec::new());
+/// Wait for a started daemon on a thread of its own. A blocking wait is the
+/// one form that works in every embedding: the daemon may outlive this
+/// process's async runtime, and some callers have no runtime at all.
+fn reap_when_done(mut child: std::process::Child) {
+    let waiter = std::thread::Builder::new()
+        .name("hub-daemon-wait".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    if let Err(e) = waiter {
+        tracing::debug!(error = %e, "hub daemon waiter thread not started; its exit stays unreaped");
+    }
+}
 
 /// Wait (up to `timeout`) for the hub socket to accept a connection.
 pub async fn wait_for_socket(sock: &Path, timeout: Duration) -> bool {

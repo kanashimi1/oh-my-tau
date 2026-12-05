@@ -1,7 +1,7 @@
 use super::turn_usage::format_tokens;
 use super::{
     App, Component, Constraint, Direction, Frame, Instant, Layout, Line, Maintenance, Rect, Span,
-    Style, SPINNER, SPINNER_ADVANCE_MS,
+    Style, BRAIN_THINKING, SPINNER, SPINNER_ADVANCE_MS,
 };
 
 impl App {
@@ -339,7 +339,9 @@ impl App {
     /// The live usage suffix for the loader row (`↑in ↓out (think t) · $c`),
     /// `None` until any token count is known this turn.
     fn loader_usage_text(&self) -> Option<String> {
-        if !self.status.streaming {
+        // Hidden while a maintenance step (compaction, retry) runs: its frames
+        // are not the user's turn.
+        if !self.status.streaming || self.maintenance.is_some() {
             return None;
         }
         let input = self.turn_usage.input_tokens(self.status.context_tokens);
@@ -409,6 +411,13 @@ impl App {
                 accent.add_modifier(ratatui::style::Modifier::BOLD),
             ),
             Span::raw(" "),
+            // Thinking gets a dim "ghost" brain glyph (design 2A); Working
+            // keeps the plain spinner + face so tool runs stay quieter.
+            if matches!(mood, Mood::Thinking) {
+                Span::styled(format!("{BRAIN_THINKING} "), dim)
+            } else {
+                Span::raw("")
+            },
             Span::styled(face(mood, tick).to_owned(), pink),
             Span::styled(tail, dim),
         ])
