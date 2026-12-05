@@ -1,5 +1,5 @@
-//! Transport contract for daemon sockets and streams: `AF_UNIX` sockets today, named pipes on
-//! Windows later. Callers bind/connect through these traits and never name a concrete socket type.
+//! Transport contract for daemon sockets and streams: `AF_UNIX` sockets on Unix, named pipes on
+//! Windows. Callers bind/connect through these traits and never name a concrete socket type.
 
 use std::future::Future;
 use std::path::Path;
@@ -143,7 +143,7 @@ impl UnixSocketAddress {
 /// Returns an error if `path` cannot become a kernel-valid socket address or the listener fails to
 /// bind.
 #[cfg(unix)]
-pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
+pub fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
     let address = UnixSocketAddress::new(path)?;
     let listener = tokio::net::UnixListener::bind(address.effective())?;
     Ok(Box::new(listener))
@@ -288,7 +288,7 @@ fn fnv1a64(bytes: &str) -> u64 {
 ///
 /// Returns an error when `path` is not valid UTF-8 or the named-pipe listener cannot be created.
 #[cfg(windows)]
-pub async fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
+pub fn bind_transport(path: &Path) -> Result<Box<dyn TransportListener>> {
     let name = pipe_name(path)?;
     let listener = super::windows_pipe::NamedPipeListener::bind(&name)?;
     Ok(Box::new(listener))
@@ -361,6 +361,7 @@ pub fn connect_blocking(path: &Path) -> std::io::Result<Box<dyn BlockingTranspor
     Ok(Box::new(client))
 }
 
+#[allow(clippy::unwrap_used, clippy::expect_used)] // test helpers (cfg(all(test, …)) is not seen as test code)
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -399,16 +400,14 @@ mod tests {
         let _ = std::fs::remove_file(&socket);
         assert!(socket.as_os_str().len() > MAX_SUN_PATH);
 
-        bind_transport(&socket)
-            .await
-            .expect("bind through the limit");
+        bind_transport(&socket).expect("bind through the limit");
         assert!(std::fs::symlink_metadata(&socket)
             .expect("socket file at the original deep path")
             .file_type()
             .is_socket());
         // A second bind on the live socket must fail (address in use), not
         // silently re-anchor somewhere else.
-        assert!(bind_transport(&socket).await.is_err());
+        assert!(bind_transport(&socket).is_err());
         std::fs::remove_file(&socket).expect("cleanup for rebind");
 
         let listener =
@@ -438,9 +437,7 @@ mod tests {
         let name = "x".repeat(MAX_SUN_PATH - dir.as_os_str().len() - 1);
         let socket = dir.join(name);
         assert_eq!(socket.as_os_str().len(), MAX_SUN_PATH);
-        bind_transport(&socket)
-            .await
-            .expect("bind at exactly the limit");
+        bind_transport(&socket).expect("bind at exactly the limit");
         let _ = std::fs::remove_file(&socket);
     }
 
@@ -450,7 +447,6 @@ mod tests {
         let socket = dir.join("n".repeat(120));
         assert!(socket.as_os_str().len() > MAX_SUN_PATH);
         let error = bind_transport(&socket)
-            .await
             .err()
             .expect("no short address exists");
         assert!(error.to_string().contains("exceeds"), "{error}");

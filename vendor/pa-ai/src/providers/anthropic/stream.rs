@@ -192,9 +192,7 @@ async fn run_stream(
     output: &mut AssistantMessage,
     writer: &AssistantMessageEventWriter,
 ) -> Result<(), ProviderError> {
-    let base_options = options
-        .map(|options| options.base.clone())
-        .unwrap_or_default();
+    let base_options = options.map_or_default(|options| options.base.clone());
     let api_key = base_options
         .api_key
         .clone()
@@ -255,11 +253,15 @@ async fn run_stream(
         base_options.session_id.as_deref(),
     );
 
-    let url = format!("{}/v1/messages", model.base_url.trim_end_matches('/'));
+    // TS `normalizeAnthropicBaseUrl`: catalog rows (models.db discovery) carry
+    // `https://api.anthropic.com/v1`; appending `/v1/messages` to that 404s.
+    let base_url = model.base_url.trim().trim_end_matches('/');
+    let base_url = base_url.strip_suffix("/v1").unwrap_or(base_url);
+    let url = format!("{base_url}/v1/messages");
     // TS `rawRequestDump` (`finalizeErrorMessage` on a 400/413 rejection).
     let request_dump = RawHttpRequestDump {
-        provider: model.provider.to_string(),
-        api: model.api.to_string(),
+        provider: model.provider.clone(),
+        api: model.api.clone(),
         model: model.id.clone(),
         method: "POST".to_owned(),
         url: url.clone(),
@@ -275,6 +277,8 @@ async fn run_stream(
         timeout_ms: base_options.timeout_ms,
         connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::Sdk,
         transport: crate::utils_inner::http::Transport::Http1,
+        stream_idle_timeout_ms: None,
+        stream_first_event_timeout_ms: None,
     })
     .await?;
 

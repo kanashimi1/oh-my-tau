@@ -7,6 +7,9 @@
 //! `bash` tool call runs `ssh <host> -- bash -lc <script>` on the remote
 //! (see `tools/bash.rs`). `/ssh off` restores local execution.
 
+// Ported from the omt lineage: remote-argv helpers serve the ssh session transport, not yet wired on this side.
+#![allow(dead_code)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
@@ -375,8 +378,7 @@ pub fn parse_add(tokens: &[String]) -> Result<(String, SshHostConfig)> {
             .pairs
             .iter()
             .find(|(k, _)| k == "name")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, v)| v.clone());
     }
     let pos = positional_tokens(tokens);
     if let Some(dest) = pos.get(1) {

@@ -162,6 +162,8 @@ pub fn is_private_prime_inference_model_id(model_id: &str) -> bool {
 ///
 /// Never for any input: `Hmac::<Sha256>::new_from_slice` accepts api keys of every length.
 #[must_use]
+// invariant: HMAC accepts any key length.
+#[allow(clippy::expect_used)]
 pub fn scope_key(api_key: &str, team_id: &str) -> String {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(api_key.as_bytes()).expect("HMAC accepts any key length");
@@ -354,8 +356,7 @@ pub fn parse_prime_inference_model_catalog(
         if has_specs {
             let context_window = positive_integer(wire.specs.context_window).unwrap_or_default();
             let max_tokens = positive_integer(wire.specs.max_output_tokens)
-                .map(|max| max.min(context_window))
-                .unwrap_or_default();
+                .map_or_default(|max| max.min(context_window));
             entry.context_window = Some(context_window);
             entry.max_tokens = Some(max_tokens);
             entry.vision = Some(wire.specs.modalities.input.iter().any(|m| m == "image"));
@@ -446,6 +447,8 @@ pub fn build_prime_inference_models(
             );
             match controls.thinking_format {
                 Some(format) => {
+                    // invariant: serializing an in-memory enum cannot fail.
+                    #[allow(clippy::expect_used)]
                     compat.raw.insert(
                         "thinkingFormat".into(),
                         serde_json::to_value(format).expect("thinking format serializes"),

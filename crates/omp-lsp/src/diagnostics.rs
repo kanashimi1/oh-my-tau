@@ -82,12 +82,19 @@ pub fn is_only_queried_declaration(locations: &[Location], uri: &str, position: 
 /// Panics if `result` is an array but its `as_array` view is unavailable
 /// (impossible for JSON arrays).
 #[must_use]
+// invariant: as_array() expect guarded by is_array() check (see below).
+#[allow(clippy::expect_used)]
 pub fn normalize_location_result(result: &Value) -> Vec<Location> {
     if result.is_null() {
         return Vec::new();
     }
     let raw: Vec<&Value> = if result.is_array() {
-        result.as_array().unwrap().iter().collect()
+        // invariant: is_array() checked above, JSON arrays always have an as_array view.
+        result
+            .as_array()
+            .expect("checked is_array")
+            .iter()
+            .collect()
     } else {
         vec![result]
     };
@@ -277,12 +284,11 @@ async fn request_document_diagnostics(
             let items = report
                 .get("items")
                 .and_then(Value::as_array)
-                .map(|arr| {
+                .map_or_default(|arr| {
                     arr.iter()
                         .filter_map(|v| serde_json::from_value::<Diagnostic>(v.clone()).ok())
                         .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                });
             PullOutcome {
                 diagnostics: Some(items),
                 failed: None,
@@ -332,8 +338,7 @@ pub async fn collect_glob_matches(
         let md = tokio::fs::metadata(&path).await?;
         let rel = path
             .strip_prefix(cwd)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
+            .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
         if md.is_dir() {
             let mut sub = tokio::fs::read_dir(&path).await?;
             while let Some(entry) = sub.next_entry().await? {

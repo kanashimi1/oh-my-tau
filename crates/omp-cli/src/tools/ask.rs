@@ -337,7 +337,7 @@ fn parse_answers(questions: &[QuestionItem], answers: &Value) -> Result<Vec<Ques
                     return Err(anyhow!(
                         "Ask dialog answer {} customInput must be a string",
                         json!(question.id)
-                    ))
+                    ));
                 }
             };
             if !multi && (selected.len() > 1 || (!selected.is_empty() && custom.is_some())) {
@@ -515,7 +515,7 @@ impl AskTool {
         mut navigation: Navigation,
     ) -> Result<Selection> {
         let multi = question.multi.unwrap_or(false);
-        let mut selected: Vec<String> = previous.map(|p| p.selected.clone()).unwrap_or_default();
+        let mut selected: Vec<String> = previous.map_or_default(|p| p.selected.clone());
         let mut custom: Option<String> = previous.and_then(|p| p.custom.clone());
         let base_prompt = match navigation.progress.take() {
             Some(progress) => format!("{} ({progress})", question.question),
@@ -802,6 +802,7 @@ pub fn schema() -> Value {
     },"required":["questions"]})
 }
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests: throwaway runtimes drive async code
 mod tests {
     use parking_lot::Mutex;
 

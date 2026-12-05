@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // vendored third-party tests: the sync-bridge rule applies to omp-rs first-party crates only
 //! Regression: sequential runs must not wedge when an event listener calls
 //! back into the agent (state reads, etc.) while a previous turn's events are
 //! still being dispatched.
@@ -83,11 +84,7 @@ async fn sequential_prompts_with_reentrant_listener_complete() {
                 .expect("prompt must be accepted");
             agent.wait_for_idle().await;
             let state = agent.state().await;
-            let last_text = state
-                .messages
-                .last()
-                .map(|m| format!("{m:?}"))
-                .unwrap_or_default();
+            let last_text = state.messages.last().map_or_default(|m| format!("{m:?}"));
             assert!(
                 last_text.contains(&format!("turn-{n}")),
                 "turn {n} reply missing: {last_text}"

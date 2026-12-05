@@ -1,52 +1,135 @@
 <!doctype html>
-<html lang="en" data-theme="omt">
+<html lang="en" data-theme="calm">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>omt</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/maps.css">
+<link rel="stylesheet" href="/assets/sidebar.css">
+<link rel="stylesheet" href="/assets/agents.css">
+<link rel="stylesheet" href="/assets/composer.css">
+<link rel="stylesheet" href="/assets/annotate.css">
+<link rel="stylesheet" href="/assets/artifacts.css">
+<link rel="stylesheet" href="/assets/stream.css">
+    <link rel="stylesheet" href="/assets/panes.css">
+<link rel="stylesheet" href="/assets/palette.css">
+<link rel="stylesheet" href="/assets/tasks.css">
+<link rel="stylesheet" href="/assets/changes.css">
+<link rel="stylesheet" href="/assets/workspaces.css">
+<link rel="stylesheet" href="/assets/quick.css">
+<link rel="stylesheet" href="/assets/terminal.css">
+  <link rel="stylesheet" href="/assets/tau-impeccable-skin.css?v=1">
 </head>
 <body>
 <div id="wallpaper" aria-hidden="true"></div>
+<div id="theme-scenery" aria-hidden="true">
+  <svg id="night-sky" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+    <defs>
+      <linearGradient id="night-field" x2="0" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#080e20"/><stop offset="1" stop-color="#172743"/>
+      </linearGradient>
+      <path id="cloud-mass" d="M0 88h37c14-18 34-26 57-24 15-30 46-43 77-37C196 1 234 0 257 16c15 10 22 23 26 37 39-6 60 1 78 19h58c14 0 22 7 29 16h47l-21 10H57z"/>
+      <linearGradient id="night-scrim" x2="0" y2="1"><stop offset=".2" stop-color="#080e20" stop-opacity="0"/><stop offset=".62" stop-color="#080e20" stop-opacity=".38"/><stop offset="1" stop-color="#080e20" stop-opacity=".62"/></linearGradient>
+      <path id="cloud-light" d="M37 88c14-18 34-26 57-24 15-30 46-43 77-37C196 1 234 0 257 16c12 8 20 19 24 31-23-23-52-23-72-6-31-9-53 0-69 28h-32c-13 0-21 6-28 10zm117-10h136l-29 5h-131z"/>
+    </defs>
+    <path fill="url(#night-field)" d="M0 0h1440v900H0z"/>
+    <g fill="#b5c9ef" opacity=".7">
+      <circle cx="310" cy="100" r="1"/><circle cx="407" cy="166" r="1.1"/><circle cx="494" cy="70" r="1.4"/><circle cx="550" cy="230" r="1.2"/>
+      <circle cx="634" cy="122" r="1.1"/><circle cx="706" cy="63" r="1"/><circle cx="785" cy="192" r="1.4"/><circle cx="820" cy="112" r="1"/>
+      <circle cx="942" cy="320" r="1.2"/><circle cx="1020" cy="94" r="1.3"/><circle cx="1070" cy="139" r="1"/><circle cx="1270" cy="98" r="1.1"/>
+      <circle cx="1314" cy="247" r="1.5"/><circle cx="1390" cy="147" r="1"/><circle cx="603" cy="381" r="1.1"/><circle cx="751" cy="418" r="1.1"/>
+      <path d="m899 216 1 4 4 1-4 1-1 4-1-4-4-1 4-1zm383 121 1 5 5 1-5 1-1 5-1-5-5-1 5-1z"/>
+    </g>
+    <g class="night-moon">
+      <path fill="#e5e4e4" d="M1166 149a72 72 0 1 0 78 108 69 69 0 0 1-78-108Z"/>
+    </g>
+    <g class="sky-cloud sky-cloud-distant" fill="#233857" color="#3b5071">
+      <g transform="translate(361 286) scale(.76 .69)"><use href="#cloud-mass"/><use href="#cloud-light" fill="currentColor"/></g>
+      <g transform="translate(1057 295) scale(1.14 .63)"><use href="#cloud-mass"/><use href="#cloud-light" fill="currentColor"/></g>
+    </g>
+    <g class="sky-cloud sky-cloud-near" fill="#293e62" color="#40577b">
+      <g transform="translate(846 428) scale(1.08 .88)"><use href="#cloud-mass"/><use href="#cloud-light" fill="currentColor"/></g>
+      <g transform="translate(266 546) scale(.98 .74)"><use href="#cloud-mass"/><use href="#cloud-light" fill="currentColor"/></g>
+      <g transform="translate(655 655) scale(.82 .58)" opacity=".72"><use href="#cloud-mass"/><use href="#cloud-light" fill="currentColor"/></g>
+    </g>
+    <path fill="url(#night-scrim)" d="M0 0h1440v900H0z"/>
+  </svg>
+  <svg id="vapor-sky" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+    <defs>
+      <linearGradient id="vapor-dusk" x2="0" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#130e25"/><stop offset=".70" stop-color="#39223f"/><stop offset="1" stop-color="#160f2a"/>
+      </linearGradient>
+      <linearGradient id="vapor-sun" x2="0" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#d69a86"/><stop offset="1" stop-color="#8f4e83"/>
+      </linearGradient>
+      <clipPath id="vapor-disc"><circle cx="796" cy="374" r="121"/></clipPath>
+      <linearGradient id="vapor-scrim" x2="0" y2="1"><stop offset=".18" stop-color="#12091f" stop-opacity="0"/><stop offset=".52" stop-color="#12091f" stop-opacity=".55"/><stop offset=".8" stop-color="#12091f" stop-opacity=".9"/></linearGradient>
+    </defs>
+    <path fill="url(#vapor-dusk)" d="M0 0h1440v900H0z"/>
+    <path fill="url(#vapor-sun)" clip-path="url(#vapor-disc)" d="M670 249h252v145H670zm0 151h252v22H670zm0 30h252v18H670zm0 28h252v13H670zm0 24h252v9H670z"/>
+    <g fill="#523659">
+      <path d="M420 340h57l24-9h60l20 3h58l49 10H404zm-93 21h202l-37 4H313z"/>
+      <path d="M956 290h47l20-9h54l18 6h92l46 7H937zm69 20h230l-41 5h-221z"/>
+      <path d="M898 414h48l47-11h64l31 6h159l63 10H878z"/>
+    </g>
+    <path fill="#261831" d="M0 583l100-28 107-6 96-39 62 6 57-20 128 37 69 8 57 30h199l92-30 38-2 87-46 57-9 81 15 87 40 123 18v343H0z"/>
+    <path fill="#181126" d="M0 604l147-16 155-13 155 20 152-12 133 11 98-9 104 13 150-34 106-9 120 18 120 26v301H0z"/>
+    <path fill="none" stroke="#a768a8" stroke-width="1" opacity=".42" d="M0 633h1440M0 650h1440M0 674h1440M0 709h1440M0 758h1440M0 828h1440M747 633l-874 267m883-267-634 267m644-267-407 267m417-267-181 267m191-267 45 267m-35-267 271 267m-261-267 497 267m-487-267 723 267"/>
+    <path fill="url(#vapor-scrim)" d="M0 0h1440v900H0z"/>
+  </svg>
+</div>
 <div id="app">
   <aside id="sidebar">
     <div class="side-head">
-      <div class="brand"><svg class="tau" viewBox="8 12 48 46" aria-label="τ"><defs><linearGradient id="tau-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="oklch(0.7 0.24 340)"/><stop offset="0.5" stop-color="oklch(0.62 0.21 295)"/><stop offset="1" stop-color="oklch(0.81 0.14 200)"/></linearGradient></defs><path fill="url(#tau-g)" d="M10 14h44v9H37v24h13v9H28V23H10z"/></svg><span class="wordmark">OMT</span></div>
-      <button class="icon-btn" id="appearance-btn" title="Themes &amp; wallpapers (Ctrl+Shift+A)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.67 0-.44-.17-.84-.44-1.13-.29-.29-.44-.68-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C21.96 6.01 17.46 2 12 2z"/></svg></button>
+      <div class="brand"><span class="tau-brand" data-tau="idle" data-size="30"></span><span class="wordmark">OMT</span></div>
+      <button class="icon-btn" id="sidebar-hide" title="Hide sidebar (Ctrl+B)" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="m15 9-3 3 3 3"/></svg></button>
     </div>
-    <button class="primary wide" id="new-session">+ New session</button>
-    <div class="side-section">
-      <div class="side-title">Running</div>
-      <div id="agent-list" class="list"></div>
+    <div class="side-actions" role="group" aria-label="Session and sidebar actions">
+      <button type="button" class="icon-btn" id="fleet-btn" title="Fleet Overview" aria-label="Fleet Overview" aria-pressed="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h2m3 0h5M7 12h2m3 0h5M7 16h2m3 0h5"/></svg></button>
+      <button type="button" class="icon-btn" id="maps-btn" title="Карты кода" aria-label="Карты кода" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></svg></button>
+      <button type="button" class="icon-btn" id="appearance-btn" title="Настройки (Ctrl+Shift+A)" aria-label="Настройки"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.7 2.5 2 .9 2.4-1 2 3.4-1.8 1.8v2.4l1.8 1.8-2 3.4-2.4-1-2 .9L14 21h-4l-.7-2.5-2-.9-2.4 1-2-3.4 1.8-1.8V11L3 9.2l2-3.4 2.4 1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button type="button" class="icon-btn" id="session-search-btn" title="Поиск агентов и сессий" aria-label="Поиск агентов и сессий" aria-controls="session-filter" aria-expanded="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.2"/><path d="m15.2 15.2 4.3 4.3"/></svg></button>
+      <button type="button" class="icon-btn" id="new-session" title="New session" aria-label="New session"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="icon-btn" id="new-session-role" title="Role for new sessions" aria-label="Role for new sessions" aria-expanded="false" aria-controls="agent-dock"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2z"/></svg></button>
     </div>
+      <input id="session-filter" class="filter" type="search" aria-label="Поиск агентов и сессий" placeholder="Поиск…" autocomplete="off" hidden>
+    <div id="agent-dock" class="agent-dock" hidden></div>
     <div class="side-section grow">
       <div class="side-title">
         <span>Sessions</span>
-        <button class="link-btn" id="project-pick" title="Change folder">folder ▾</button>
+        <span class="side-title-btns">
+          <button class="link-btn" id="group-toggle" title="Grouped by date — switch to project groups" hidden>by date</button>
+          <button class="link-btn" id="project-pick" title="Change folder">folder ▾</button>
+        </span>
       </div>
       <div id="project-path" class="muted small ellipsis"></div>
-      <input id="session-filter" class="filter" placeholder="Filter sessions…" autocomplete="off">
       <div id="session-list" class="list scroll"></div>
     </div>
   </aside>
   <main id="main">
     <header id="topbar">
-      <button class="icon-btn" id="sidebar-toggle" title="Toggle sidebar">☰</button>
+      <button class="icon-btn" id="sidebar-toggle" title="Hide sidebar (Ctrl+B)" aria-label="Toggle sidebar" aria-expanded="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
       <div class="title-block">
         <div id="session-title" class="session-title" title="Rename session">omt</div>
         <div id="session-cwd" class="muted small ellipsis"></div>
       </div>
       <div class="top-actions">
-        <button class="chip" id="model-btn" title="Model (/model)">model</button>
-        <button class="chip" id="thinking-btn" title="Thinking level (/effort)">thinking</button>
+        <button class="icon-btn" id="glyph-appearance-btn" title="Activity glyph" aria-label="Activity glyph"><span class="activity-pulse" aria-hidden="true"></span></button>
+        <button class="icon-btn" id="preview-btn" title="Preview files of this session (Ctrl+Shift+P)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg></button>
         <button class="icon-btn" id="menu-btn" title="Session actions">⋯</button>
       </div>
     </header>
+    <div id="herdr-banner" class="herdr-banner" hidden>
+      <span id="herdr-state" role="status"></span>
+      <button id="herdr-activity-btn" type="button" class="link-btn" aria-pressed="false" aria-controls="herdr-activity">Live activity</button>
+    </div>
+    <section id="herdr-activity" class="herdr-activity scroll" aria-label="Live agent activity" hidden><pre id="herdr-output"></pre></section>
     <section id="transcript-wrap">
       <div id="transcript"></div>
       <div id="empty-state" class="empty-state">
-        <div class="logo big"><svg class="tau big" viewBox="8 12 48 46" aria-label="τ"><defs><linearGradient id="tau-g-big" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="oklch(0.7 0.24 340)"/><stop offset="0.5" stop-color="oklch(0.62 0.21 295)"/><stop offset="1" stop-color="oklch(0.81 0.14 200)"/></linearGradient></defs><path fill="url(#tau-g-big)" d="M10 14h44v9H37v24h13v9H28V23H10z"/></svg></div>
+        <div class="logo big"><span class="tau-hero" data-tau="idle" data-size="128"></span></div>
         <h1 class="wordmark big">OMT</h1>
         <div class="katakana">オー・マイ・アールエス</div>
         <p class="muted">Start a new session or pick one from the sidebar.</p>
@@ -54,34 +137,102 @@
       </div>
       <button id="jump-bottom" class="jump" hidden>↓</button>
     </section>
+    <section id="fleet-view" hidden aria-labelledby="fleet-title">
+      <div class="fleet-page">
+        <header class="fleet-page-header"><h1 id="fleet-title" tabindex="-1">Fleet Overview</h1><button id="fleet-back" type="button" class="link-btn">Back to chat</button></header>
+        <div id="fleet-snapshot"></div>
+      </div>
+    </section>
+    <section id="maps-view" class="maps" hidden aria-label="Карты кода">
+      <div class="maps-toolbar">
+        <div class="maps-mode" role="tablist">
+          <button class="tab" data-mode="code" role="tab" aria-selected="true">Код</button>
+          <button class="tab" data-mode="kg" role="tab" aria-selected="false">KG</button>
+          <button class="tab" data-mode="diagram" role="tab" aria-selected="false">Диаграмма</button>
+        </div>
+        <div class="maps-filters">
+          <input id="maps-search" class="maps-filter" placeholder="Поиск…" autocomplete="off">
+          <div id="maps-cluster-chips" class="maps-chips"></div>
+          <select id="maps-type-filter" class="maps-filter" hidden></select>
+        </div>
+        <div class="maps-layout" role="group" aria-label="Лейаут">
+          <button class="seg" data-layout="force" aria-pressed="true">Сила</button>
+          <button class="seg" data-layout="clusters" aria-pressed="false">Кластеры</button>
+        </div>
+        <div id="maps-counts" class="maps-counts muted small"></div>
+      </div>
+      <div id="maps-split">
+        <div id="maps-canvas" class="maps-canvas">
+          <svg id="maps-svg" class="maps-svg" role="img" aria-label="Граф зависимостей"><g id="maps-g"></g></svg>
+          <div id="maps-loading" class="maps-state" hidden></div>
+          <div id="maps-empty" class="maps-state" hidden></div>
+          <div id="maps-error" class="maps-state" hidden></div>
+        </div>
+        <aside id="maps-panel" class="maps-detail" hidden></aside>
+      </div>
+    </section>
     <div id="widgets-above" class="widgets"></div>
     <div id="queue-band" class="queue-band" hidden></div>
     <footer id="composer-wrap">
       <div id="autocomplete" class="autocomplete" hidden></div>
-      <div id="attachments" class="attachments"></div>
-      <div class="composer">
-        <div class="ta-wrap"><div id="composer-hl" class="ta-hl" aria-hidden="true"></div><textarea id="composer" rows="1" placeholder="Message omt…  (/ commands · ! shell · Enter send · Shift+Enter newline)" disabled></textarea></div>
-        <button id="attach-btn" class="icon-btn" title="Attach image"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
-        <button id="send-btn" class="primary" disabled>Send</button>
-        <button id="stop-btn" class="danger" hidden title="Interrupt (Esc)">Stop</button>
+      <div id="home-head">
+        <div class="logo big"><span class="tau-hero" data-tau="idle" data-size="88"></span></div>
+        <h1 class="wordmark big">OMT</h1>
+        <p class="muted">Start a new session or pick one from the sidebar.</p>
       </div>
-      <input type="file" id="file-input" accept="image/*" multiple hidden>
+      <div class="composer">
+        <div class="composer-card">
+          <div id="attachments" class="attachments"></div>
+          <div class="ta-wrap"><div id="composer-hl" class="ta-hl" aria-hidden="true"></div><textarea id="composer" rows="1" placeholder="Ask anything…  (/ commands · ! shell · Enter send · Shift+Enter newline)" disabled></textarea></div>
+          <div class="composer-bar">
+            <button id="attach-btn" class="icon-btn attach-btn" title="Attach files (images go to the model, other files are saved for the agent to read)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="mic-btn" class="icon-btn attach-btn mic-btn" title="Dictate (click to start, click again to insert the text · Esc cancels)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg><span class="mic-time" hidden></span></button>
+            <button type="button" class="chip chip-inline" id="composer-model" title="Model and effort" aria-haspopup="dialog" aria-controls="composer-picker" aria-expanded="false" disabled><span class="model-logo" aria-hidden="true"></span><span class="model-label">Model</span><svg class="model-chevron" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+            <button id="send-btn" class="send-btn" disabled title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg></button>
+            <button id="stop-btn" class="danger send-btn" hidden title="Interrupt (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+          </div>
+          <div id="statusbar" class="statusbar"></div>
+          <div id="run-trace" class="run-trace" hidden></div>
+        </div>
+      </div>
+      <input type="file" id="file-input" multiple hidden>
       <div id="widgets-below" class="widgets"></div>
-      <div id="statusbar" class="statusbar"></div>
     </footer>
   </main>
+  <aside id="subagents-sidebar" aria-label="Todo and subagents">
+    <div class="activity-panel-head">
+      <span class="activity-panel-title">Activity</span>
+      <button class="icon-btn" id="activity-collapse" title="Collapse Todo and subagents" aria-label="Collapse activity panel" aria-expanded="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+    </div>
+    <button class="icon-btn" id="activity-expand" title="Show Todo and subagents" aria-label="Expand activity panel" hidden><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <div id="subagents-dock" class="subagents-dock"></div>
+  </aside>
 </div>
 <div id="modal-root"></div>
 <div id="toasts"></div>
 <script src="/assets/util.js"></script>
+<script src="/assets/mascot.js"></script>
 <script src="/assets/markdown.js"></script>
 <script src="/assets/tools.js"></script>
 <script src="/assets/transcript.js"></script>
 <script src="/assets/dialogs.js"></script>
+<script src="/assets/annotate.js"></script>
 <script src="/assets/composer.js"></script>
+<script src="/assets/agents.js"></script>
 <script src="/assets/appearance.js"></script>
 <script src="/assets/models.js"></script>
+<script src="/assets/sidebar.js"></script>
+<script src="/assets/artifacts.js"></script>
 <script src="/assets/shell.js"></script>
-<script src="/assets/app.js"></script>
+<script src="/assets/palette.js"></script>
+<script src="/assets/tasks.js"></script>
+<script src="/assets/changes.js"></script>
+<script src="/assets/terminal.js"></script>
+<script src="/assets/workspaces.js"></script>
+<script src="/assets/quick.js"></script>
+<script src="/assets/maps.js"></script>
+<script src="/assets/panes.js"></script>
+    <script src="/assets/provider-picker.js"></script>
+    <script src="/assets/app.js"></script>
+<script src="/assets/desktop-bridge.js"></script>
 </body>
 </html>

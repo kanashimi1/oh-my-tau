@@ -10,9 +10,10 @@
 //! Servers are then filtered to those whose root markers exist in the cwd and
 //! whose binary resolves (project-local bin dirs first, then `$PATH`).
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 use tracing::warn;
@@ -188,7 +189,7 @@ fn merge_servers(
         if let Some(cfg) = normalize_server_config(name, &candidate) {
             merged.insert(name.clone(), cfg);
         } else {
-            warn!("Ignoring invalid LSP overrides (keeping previous config): {name}")
+            warn!("Ignoring invalid LSP overrides (keeping previous config): {name}");
         }
     }
     merged
@@ -205,15 +206,11 @@ pub fn has_root_markers(cwd: &Path, markers: &[String]) -> bool {
     for marker in markers {
         if marker.contains('*') {
             if entries.is_none() {
-                entries = Some(
-                    std::fs::read_dir(cwd)
-                        .map(|rd| {
-                            rd.filter_map(std::result::Result::ok)
-                                .filter_map(|e| e.file_name().into_string().ok())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                );
+                entries = Some(std::fs::read_dir(cwd).map_or_default(|rd| {
+                    rd.filter_map(std::result::Result::ok)
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                }));
             }
             if let Some(list) = &entries {
                 if list.iter().any(|e| glob_match(marker, e)) {
@@ -445,8 +442,7 @@ pub fn load_config(cwd: &Path) -> LspConfig {
     let defaults: Value = serde_json::from_str(DEFAULTS_JSON).unwrap_or(Value::Null);
     let default_servers: HashMap<String, Value> = defaults
         .as_object()
-        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default();
+        .map_or_default(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
     let mut merged: HashMap<String, ServerConfig> = HashMap::new();
     for (name, raw) in &default_servers {
@@ -516,24 +512,21 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, Arc<LspConfig>>> {
 #[must_use]
 pub fn get_config(cwd: &Path) -> Arc<LspConfig> {
     let key = crate::utils::normalize_path(cwd);
-    if let Ok(guard) = cache().lock() {
+    {
+        let guard = cache().lock();
         if let Some(cfg) = guard.get(&key) {
             return Arc::clone(cfg);
         }
     }
     let cfg = Arc::new(load_config(cwd));
-    if let Ok(mut guard) = cache().lock() {
-        guard.insert(key, Arc::clone(&cfg));
-    }
+    cache().lock().insert(key, Arc::clone(&cfg));
     Arc::clone(&cfg)
 }
 
 /// Drop the cached config for `cwd` (omp `reload *`).
 pub fn invalidate_config(cwd: &Path) {
     let key = crate::utils::normalize_path(cwd);
-    if let Ok(mut guard) = cache().lock() {
-        guard.remove(&key);
-    }
+    cache().lock().remove(&key);
 }
 
 // =============================================================================
@@ -545,13 +538,11 @@ pub fn invalidate_config(cwd: &Path) {
 pub fn get_servers_for_file(config: &LspConfig, file_path: &Path) -> Vec<(String, ServerConfig)> {
     let ext = file_path
         .extension()
-        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
-        .unwrap_or_default();
+        .map_or_default(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
     let ext_no_dot = ext.trim_start_matches('.').to_string();
     let file_name = file_path
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().to_lowercase());
 
     let mut matches: Vec<(String, ServerConfig)> = Vec::new();
     for (name, server_config) in &config.servers {

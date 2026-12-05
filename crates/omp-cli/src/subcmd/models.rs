@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> Result<i32> {
                 match (&r.note, r.discovered.is_empty()) {
                     (Some(note), _) => eprintln!("omt: {}: {note}", r.provider),
                     (None, true) => {
-                        eprintln!("omt: {}: no new models ({} cached)", r.provider, r.total)
+                        eprintln!("omt: {}: no new models ({} cached)", r.provider, r.total);
                     }
                     (None, false) => eprintln!(
                         "omt: {}: +{} ({})",
@@ -155,11 +155,6 @@ fn bundled_catalog() -> Vec<(String, Value)> {
 /// tagged with provider availability — the TS `ModelRegistry.getAll`/`getAvailable` pair.
 #[must_use]
 pub fn browser_models(dir: &omp_providers::AgentDir) -> Vec<BrowserModel> {
-    let yml_path = dir.0.join("models.yml");
-    let mut available = available_providers(&yml_path, &dir.0.join("agent.db"));
-    available.extend(KEYLESS_PROVIDERS.iter().map(|p| (*p).to_owned()));
-    let mut map: BTreeMap<(String, String), ListedModel> = BTreeMap::new();
-    let mut meta: BTreeMap<(String, String), (String, Option<i64>)> = BTreeMap::new();
     type Meta = BTreeMap<(String, String), (String, Option<i64>)>;
     fn put(
         provider: &str,
@@ -171,8 +166,9 @@ pub fn browser_models(dir: &omp_providers::AgentDir) -> Vec<BrowserModel> {
             return;
         };
         if model.provider.is_empty() {
-            model.provider = provider.to_owned();
+            provider.clone_into(&mut model.provider);
         }
+        let _ = pa_ai::compat::materialize(&mut model, entry.get("thinking"));
         let key = (model.provider.clone(), model.id.clone());
         let kind = entry
             .get("kind")
@@ -191,6 +187,11 @@ pub fn browser_models(dir: &omp_providers::AgentDir) -> Vec<BrowserModel> {
             },
         );
     }
+    let yml_path = dir.0.join("models.yml");
+    let mut available = available_providers(&yml_path, &dir.0.join("agent.db"));
+    available.extend(KEYLESS_PROVIDERS.iter().map(|p| (*p).to_owned()));
+    let mut map: BTreeMap<(String, String), ListedModel> = BTreeMap::new();
+    let mut meta: BTreeMap<(String, String), (String, Option<i64>)> = BTreeMap::new();
     for (provider, entry) in bundled_catalog() {
         put(&provider, &entry, &mut map, &mut meta);
     }
@@ -294,15 +295,14 @@ fn collect_all(
             if model.provider.is_empty() {
                 model.provider.clone_from(&provider);
             }
-            let efforts = entry
-                .get("thinking")
-                .and_then(|t| t.get("efforts"))
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|e| e.as_str().map(str::to_string))
-                        .collect()
-                });
+            let _ = pa_ai::compat::materialize(&mut model, entry.get("thinking"));
+            let efforts = Some(
+                pa_types::ai::get_supported_thinking_levels(&model)
+                    .into_iter()
+                    .filter(|level| *level != pa_types::ai::ModelThinkingLevel::Off)
+                    .map(level_name)
+                    .collect(),
+            );
             out.insert(
                 (model.provider.clone(), model.id.clone()),
                 ListedModel { model, efforts },
@@ -312,12 +312,16 @@ fn collect_all(
 
     for (provider, entry) in yml_custom_models(&yml_path) {
         if let Some(model) = custom_model(&provider, &entry) {
+            let efforts = Some(
+                pa_types::ai::get_supported_thinking_levels(&model)
+                    .into_iter()
+                    .filter(|level| *level != pa_types::ai::ModelThinkingLevel::Off)
+                    .map(level_name)
+                    .collect(),
+            );
             out.insert(
                 (model.provider.clone(), model.id.clone()),
-                ListedModel {
-                    model,
-                    efforts: None,
-                },
+                ListedModel { model, efforts },
             );
         }
     }
@@ -546,8 +550,7 @@ fn db_cache_models(db: &Path) -> Vec<(String, Vec<Value>)> {
     };
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map(|rows| rows.filter_map(std::result::Result::ok).collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|rows| rows.filter_map(std::result::Result::ok).collect::<Vec<_>>());
     rows.into_iter()
         .filter_map(|(id, json)| {
             serde_json::from_str::<Value>(&json)
@@ -614,12 +617,20 @@ fn custom_model(provider: &str, entry: &Value) -> Option<Model> {
             cache_read: zero,
             cache_write: zero,
         });
-    Some(Model {
+    let mut model = Model {
         id,
         name,
-        api: "openai-completions".to_string(),
+        api: entry
+            .get("api")
+            .and_then(Value::as_str)
+            .unwrap_or("openai-completions")
+            .to_string(),
         provider: provider.to_string(),
-        base_url: String::new(),
+        base_url: entry
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
         reasoning: entry
             .get("reasoning")
             .and_then(Value::as_bool)
@@ -635,7 +646,9 @@ fn custom_model(provider: &str, entry: &Value) -> Option<Model> {
         featured: None,
         headers: None,
         compat: None,
-    })
+    };
+    let _ = pa_ai::compat::materialize(&mut model, entry.get("thinking"));
+    Some(model)
 }
 
 /// TS `getSupportedEfforts` display name for a thinking level (wire name).
@@ -992,6 +1005,53 @@ mod tests {
         let resolved = omp_providers::resolve_in(&dir, "mockprov/mock-brand-new").expect("resolve");
         assert_eq!(resolved.provider, "mockprov");
         assert_eq!(resolved.id, "mock-brand-new");
+    }
+
+    #[test]
+    fn custom_model_thinking_reaches_catalog_surfaces() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            tmp.path().join("models.yml"),
+            r"providers:
+  zai:
+    models:
+      - id: glm-5.4
+        name: GLM-5.4
+        api: anthropic-messages
+        baseUrl: https://api.z.ai/api/anthropic
+        reasoning: true
+        input: [text]
+        contextWindow: 1000000
+        maxTokens: 131072
+        thinking:
+          defaultLevel: max
+          efforts: [low, high, max]
+          requiresEffort: true
+",
+        )
+        .expect("write models.yml");
+        let dir = omp_providers::AgentDir(tmp.path().to_path_buf());
+        let (listed, _) = collect_all(&dir);
+        let row = listed
+            .get(&("zai".to_string(), "glm-5.4".to_string()))
+            .expect("custom model listed");
+        assert_eq!(
+            row.efforts.as_deref(),
+            Some(&["low".into(), "high".into(), "max".into()][..])
+        );
+        let browser = browser_models(&dir);
+        let row = browser
+            .iter()
+            .find(|row| row.model.provider == "zai" && row.model.id == "glm-5.4")
+            .expect("custom model in browser");
+        assert_eq!(
+            pa_types::ai::get_supported_thinking_levels(&row.model),
+            vec![
+                pa_types::ai::ModelThinkingLevel::Low,
+                pa_types::ai::ModelThinkingLevel::High,
+                pa_types::ai::ModelThinkingLevel::Max,
+            ]
+        );
     }
 
     #[test]

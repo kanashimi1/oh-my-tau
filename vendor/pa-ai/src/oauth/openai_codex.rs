@@ -234,6 +234,8 @@ fn base64url(bytes: &[u8]) -> String {
 }
 
 fn authorization_url(challenge: &str, state: &str, originator: &str) -> String {
+    // invariant: AUTHORIZE_URL is a compile-time constant that parses.
+    #[allow(clippy::expect_used)]
     let mut url = Url::parse(AUTHORIZE_URL).expect("the authorize url parses");
     for (name, value) in [
         ("response_type", "code"),
@@ -604,8 +606,7 @@ mod tests {
     fn first_param(body: &str, name: &str) -> String {
         url::form_urlencoded::parse(body.as_bytes())
             .find(|(key, _)| key == name)
-            .map(|(_, value)| value.to_string())
-            .unwrap_or_default()
+            .map_or_default(|(_, value)| value.to_string())
     }
 
     /// Stage the registered redirect port busy on the flow's own host (`PI_OAUTH_CALLBACK_HOST`):
@@ -736,7 +737,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, LOGIN_CANCELLED);
-        assert!(http.seen_bodies(TOKEN_URL).is_empty());
+        assert_eq!(http.seen_bodies(TOKEN_URL), [] as [std::string::String; 0]);
     }
 
     #[tokio::test]
@@ -880,7 +881,7 @@ mod tests {
         .expect("the cancelled wait returns instead of hanging")
         .unwrap_err();
         assert_eq!(error, LOGIN_CANCELLED);
-        assert!(http.seen_bodies(TOKEN_URL).is_empty());
+        assert_eq!(http.seen_bodies(TOKEN_URL), [] as [std::string::String; 0]);
         drop(held);
     }
 
@@ -904,7 +905,7 @@ mod tests {
         .expect("the no-paste login ends on the surface's cancel")
         .unwrap_err();
         assert_eq!(error, LOGIN_CANCELLED);
-        assert!(http.seen_bodies(TOKEN_URL).is_empty());
+        assert_eq!(http.seen_bodies(TOKEN_URL), [] as [std::string::String; 0]);
     }
 
     #[tokio::test]
@@ -979,8 +980,7 @@ mod tests {
             parsed
                 .query_pairs()
                 .find(|(key, _)| key == name)
-                .map(|(_, value)| value.to_string())
-                .unwrap_or_default()
+                .map_or_default(|(_, value)| value.to_string())
         };
         assert_eq!(param("response_type"), "code");
         assert_eq!(param("client_id"), OPENAI_CODEX_CLIENT_ID);

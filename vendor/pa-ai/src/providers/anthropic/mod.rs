@@ -27,9 +27,9 @@ mod stream_tests;
 pub const API_ANTHROPIC_MESSAGES: &str = "anthropic-messages";
 
 /// Claude Code version mimicked in OAuth mode. The API gates newer models on the claimed client
-/// version (e.g. claude-opus-5.5 requires >= 2.280), so keep this at or above the latest released
+/// version (claude-fable-5-2 requires >= 2.1.290), so keep this at or above the latest released
 /// Claude Code.
-const CLAUDE_CODE_VERSION: &str = "2.1.281";
+const CLAUDE_CODE_VERSION: &str = "2.1.290";
 const FINE_GRAINED_TOOL_STREAMING_BETA: &str = "fine-grained-tool-streaming-2025-05-14";
 const INTERLEAVED_THINKING_BETA: &str = "interleaved-thinking-2025-05-14";
 const CONTEXT_MANAGEMENT_BETA: &str = "context-management-2025-06-27";
@@ -47,7 +47,7 @@ pub enum AnthropicEffort {
     High,
     Xhigh,
     Max,
-    /// `thinking.type: "adaptive"` without `output_config.effort` (MiniMax's binary tag).
+    /// `thinking.type: "adaptive"` without `output_config.effort` (`MiniMax`'s binary tag).
     Adaptive,
 }
 
@@ -200,6 +200,7 @@ pub(crate) fn headers_to_pairs(headers: &Map<String, Value>) -> Vec<(String, Str
 
 /// Build the request headers for the messages endpoint, mirroring the SDK client configurations
 /// (OAuth/Claude Code mode, cloudflare gateway, github-copilot, plain API key).
+#[allow(clippy::too_many_lines)] // one branch per SDK client configuration, mirroring the TS source
 pub(crate) fn build_request_headers(
     model: &Model,
     api_key: &str,
@@ -375,8 +376,8 @@ pub(crate) fn normalize_mandatory_reasoning(
 ) -> SimpleStreamOptions {
     let explicit = options
         .reasoning
-        .filter(|l| *l != ModelThinkingLevel::Off)
-        .is_some()
+        .as_ref()
+        .is_some_and(|l| *l != ModelThinkingLevel::Off)
         && !options.disable_reasoning;
     if !model.reasoning
         || view.thinking_flag("requiresEffort") != Some(true)
@@ -420,7 +421,7 @@ pub(crate) fn map_simple_options(
         let mut o = AnthropicOptions::from_base(base);
         o.request_model_id = wire_id(None);
         o.thinking_enabled = Some(false);
-        o.tool_choice = tool_choice.clone();
+        o.tool_choice.clone_from(&tool_choice);
         o
     };
     let reasoning = options.reasoning.filter(|l| *l != ModelThinkingLevel::Off);
@@ -428,7 +429,7 @@ pub(crate) fn map_simple_options(
     else {
         return Ok(off(base));
     };
-    let mut budget = thinking_budget_for(&options, reasoning) as i64;
+    let mut budget = thinking_budget_for(&options, reasoning).cast_signed();
     if budget <= 0 {
         return Ok(off(base));
     }
@@ -443,7 +444,8 @@ pub(crate) fn map_simple_options(
         None
     };
     let cap = |uncapped: u64| model_max.map_or(uncapped, |m| uncapped.min(m));
-    let with_thinking = |max: u64, budget: i64| cap(max.saturating_add(budget.max(0) as u64));
+    let with_thinking =
+        |max: u64, budget: i64| cap(max.saturating_add(budget.max(0).cast_unsigned()));
     let max_with_thinking = base.max_tokens.map(|m| with_thinking(m, budget));
     let finish = |mut base: StreamOptions, max: Option<u64>, budget_tokens: Option<u64>| {
         base.max_tokens = max;
@@ -452,7 +454,7 @@ pub(crate) fn map_simple_options(
         o.thinking_enabled = Some(true);
         o.thinking_budget_tokens = budget_tokens;
         o.effort = effort;
-        o.tool_choice = tool_choice.clone();
+        o.tool_choice.clone_from(&tool_choice);
         o
     };
     if mode == Some("anthropic-adaptive") {
@@ -460,25 +462,29 @@ pub(crate) fn map_simple_options(
     }
     if std::env::var("PI_NO_INTERLEAVED_THINKING").as_deref() != Ok("1") {
         if let Some(m) = model_max {
-            if (m as i64) < budget + request::OUTPUT_FALLBACK_BUFFER as i64 {
-                budget = m as i64 - request::OUTPUT_FALLBACK_BUFFER as i64;
+            if m.cast_signed() < budget + request::OUTPUT_FALLBACK_BUFFER.cast_signed() {
+                budget = m.cast_signed() - request::OUTPUT_FALLBACK_BUFFER.cast_signed();
             }
         }
         if budget >= 1024 {
-            return Ok(finish(base, max_with_thinking, Some(budget as u64)));
+            return Ok(finish(
+                base,
+                max_with_thinking,
+                Some(budget.cast_unsigned()),
+            ));
         }
     }
     let max_tokens = match base.max_tokens {
         None => cap(64_000),
         Some(m) => with_thinking(m, budget),
     };
-    if (max_tokens as i64) < budget + request::OUTPUT_FALLBACK_BUFFER as i64 {
-        budget = max_tokens as i64 - request::OUTPUT_FALLBACK_BUFFER as i64;
+    if max_tokens.cast_signed() < budget + request::OUTPUT_FALLBACK_BUFFER.cast_signed() {
+        budget = max_tokens.cast_signed() - request::OUTPUT_FALLBACK_BUFFER.cast_signed();
     }
     if budget < 1024 {
         return Ok(off(base));
     }
-    Ok(finish(base, Some(max_tokens), Some(budget as u64)))
+    Ok(finish(base, Some(max_tokens), Some(budget.cast_unsigned())))
 }
 
 /// The request body the anthropic transport sends for `options` (`api_key` decides OAuth mode).
@@ -587,7 +593,7 @@ mod subscription_identity_tests {
 
     // TS #2645's wire-contract assertions (anthropic-thinking-disable.test.ts): subscription
     // requests claim the Claude Code client identity, and the claimed version must stay at or above
-    // what the API's model gates require (the opus-5.5 family rejects anything below 2.280).
+    // what the API's model gates require (Fable 5.2 rejects anything below 2.1.290).
     fn test_model() -> Model {
         Model {
             id: "claude-opus-5-5".into(),
@@ -629,7 +635,7 @@ mod subscription_identity_tests {
                 .map(|(_, value)| value.as_str())
         };
         let user_agent = header("user-agent").expect("the OAuth request sends a user-agent");
-        assert!(user_agent.starts_with("claude-cli/"), "got {user_agent}");
+        assert_eq!(user_agent, "claude-cli/2.1.290");
         assert_eq!(header("x-app"), Some("cli"));
         let beta = header("anthropic-beta").expect("the OAuth request sends the claude-code beta");
         assert!(beta.contains("claude-code-20250219"));

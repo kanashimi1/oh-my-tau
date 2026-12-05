@@ -131,6 +131,9 @@ impl Editor {
 }
 
 impl Component for Editor {
+    // One render pass over prompt bands, gutter, rows and bottom chrome,
+    // all sharing the shape geometry.
+    #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
     fn render(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         if area.height < 1 || area.width < 4 {
             return;
@@ -170,6 +173,12 @@ impl Component for Editor {
                 },
             );
             y += 1;
+        }
+        // An area with no room left below the top chrome (the live region can
+        // hand the editor a single row) gets the chrome only: content rows
+        // must never be painted past `area` (ratatui panics outside the buffer).
+        if y >= area.y + area.height {
+            return;
         }
         let bottom_rows = u16::from(shape.has_bottom());
         let content_height = (area.y + area.height)

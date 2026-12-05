@@ -1,4 +1,5 @@
 //! Behavior tests for the layered settings model.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a failed step should fail the test loudly
 
 use omp_settings::{lookup, Provenance, ServiceTier, SettingType, Settings, SETTINGS};
 use std::collections::BTreeMap;
@@ -16,12 +17,18 @@ fn tempdir(tag: &str) -> PathBuf {
 fn schema_covers_ts_registry() {
     // 526 register({...}) definitions extracted from TS v18.6.1, plus the 19
     // settings only the TS panel (`createSettingsHost`) lists, plus the omp-rs
-    // gates `magicKeywords.ultracode`, `systemPrompt.compact` and
-    // `sandbox.enabled`.
-    assert_eq!(SETTINGS.len(), 548);
+    // gates magicKeywords.ultracode, systemPrompt.compact and
+    // sandbox.enabled, plus the omp-rs context.modelVariants opt-in.
+    assert_eq!(SETTINGS.len(), 550);
     assert!(lookup("magicKeywords.ultracode").is_some());
     assert!(lookup("sandbox.enabled").is_some());
     assert!(lookup("systemPrompt.compact").is_some());
+    assert!(
+        matches!(lookup("context.modelVariants"), Some(def) if matches!(def.ty, SettingType::Record))
+    );
+    assert!(
+        matches!(lookup("tools.codeMode"), Some(def) if matches!(def.ty, SettingType::Boolean))
+    );
     assert!(lookup("modelRoles").is_some());
     assert!(lookup("cycleOrder").is_some());
     assert!(lookup("workspace.additionalDirectories").is_some());
@@ -48,9 +55,18 @@ fn defaults_come_from_ts() {
     );
     assert_eq!(settings.tier("openai"), Some(ServiceTier::None));
     assert_eq!(settings.tier("subagent"), Some(ServiceTier::Inherit));
-    assert!(settings.disabled_extensions().is_empty());
-    assert!(settings.disabled_providers().is_empty());
-    assert!(settings.workspace_additional_directories().is_empty());
+    assert_eq!(
+        settings.disabled_extensions(),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        settings.disabled_providers(),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        settings.workspace_additional_directories(),
+        [] as [std::string::String; 0]
+    );
     assert!(!settings.images_urls_enabled());
     assert_eq!(
         settings.images_urls_backends(),

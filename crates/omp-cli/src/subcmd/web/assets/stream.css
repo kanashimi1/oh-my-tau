@@ -1,0 +1,200 @@
+/* thinking + tool feed slice — theme vars only */
+
+/* Shared by the activity picker and the transcript. */
+:root { --activity-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 8h3l1.6-4.5 2.8 9L11 8h3'/%3E%3C/svg%3E"); }
+.activity-pulse { width: 15px; height: 15px; display: inline-block; background: currentColor; mask: var(--activity-glyph) center / contain no-repeat; }
+
+/* ---------- Thinking block ---------- */
+.thinking {
+  border-left: 2px solid var(--ty);
+  color: var(--fg-muted);
+  font-size: 13px;
+  padding: 2px 10px;
+  min-width: 0;
+}
+.thinking-head {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ty);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.thinking-head::before, .tool-group .group-head::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  -webkit-mask: var(--activity-glyph) center / contain no-repeat;
+  mask: var(--activity-glyph) center / contain no-repeat;
+  transition: transform .18s ease;
+}
+.thinking.open .thinking-head::before { transform: rotate(90deg); }
+body[data-glyph="triangle"] .thinking-head::before,
+body[data-glyph="triangle"] .tool-group .group-head::before {
+  content: "▸";
+  width: auto;
+  height: auto;
+  font-size: 10px;
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+}
+body[data-glyph="minimal"] .thinking-head::before,
+body[data-glyph="minimal"] .tool-group .group-head::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  -webkit-mask: none;
+  mask: none;
+}
+.thinking-head:hover { color: var(--fg); }
+.thinking.live .thinking-head::before { display: none; }
+.thinking-head .activity-brain { flex: none; width: 18px; height: 18px; }
+.thinking-head .activity-brain[hidden] { display: none; }
+
+/* smooth expand/collapse */
+.thinking-clip {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows .22s ease;
+}
+.thinking.open .thinking-clip { grid-template-rows: 1fr; }
+.thinking-inner { overflow: hidden; min-height: 0; }
+.thinking.open .thinking-inner { max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.thinking .md { margin-top: 4px; }
+.thinking.redacted { border-left-color: var(--border); }
+.thinking.redacted .thinking-head { color: var(--fg-faint); cursor: default; }
+.thinking.redacted .thinking-head::before { display: none; }
+
+/* ---------- Compact tool step list ---------- */
+.tool-group { display: flex; flex-direction: column; gap: 6px; }
+.tool-group .tool-steps {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+.tool-group .tool-steps .tool {
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.tool-group .tool-steps .tool:last-child { border-bottom: none; }
+.tool-group .tool-steps .tool-head { padding: 4px 10px; font-size: 12.5px; }
+
+/* collapsed "N steps" group: keep errors and the running step visible */
+.tool-group .group-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--fg-faint);
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.tool-group .group-head:hover { color: var(--fg-muted); background: var(--bg-hover); }
+/* collapse glyph comes from .thinking-head::before above */
+.tool-group.expanded .group-head::before { transform: rotate(90deg); }
+.tool-group .group-head .group-count { color: var(--fg-muted); font-weight: 600; }
+.tool-group.collapsed .tool-steps .tool:not(.error):not(.running):not([data-result-flash]) { display: none; }
+.tool-group.collapsed .tool-steps .tool { border-bottom: none; }
+
+/* family icon */
+.tool-ic { width: 14px; height: 14px; flex: none; display: inline-flex; color: var(--fg-faint); }
+.tool.running .tool-ic, .tool-group .tool-steps .tool.running .tool-ic { color: var(--accent); }
+.tool-ic svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* status: the selected animated SVG while a tool is running */
+.tool.running .status { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; color: var(--accent); }
+.tool.running .status::before { display: none; }
+.tool.running .status .activity-tool { width: 20px; height: 20px; }
+
+/* ---------- Open action ---------- */
+.open-btn {
+  align-self: flex-start;
+  font: 600 11px var(--mono, ui-monospace, monospace);
+  color: var(--accent);
+  background: var(--accent-muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.open-btn:hover { border-color: var(--accent); }
+
+.tool-open {
+  flex: none; font-size: 11.5px; padding: 1px 8px; margin-left: 6px;
+  border: 1px solid var(--border-strong); border-radius: 999px;
+  background: transparent; color: var(--fg-muted); opacity: 0; transition: opacity .12s;
+}
+.tool:hover .tool-open, .tool-open:focus-visible, .tool-open.tool-preview { opacity: 1; }
+.tool-open:hover { color: var(--fg); border-color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking.live .thinking-head, .tool.running .status { animation: none !important; }
+}
+
+/* Circuit: one continuous trace through Thought, Tool and Result. */
+#transcript .thinking, #transcript .tool-group {
+  position: relative; border-left: 1px solid var(--border-strong); margin-left: 7px;
+}
+#transcript .thinking { padding: 3px 12px; }
+#transcript .thinking:has(+ .tool-group)::after {
+  content: ""; position: absolute; left: -1px; top: 100%; height: 6px; border-left: inherit;
+}
+#transcript .thinking-head, #transcript .tool-toggle {
+  background: none; border: 0; padding: 0; font-family: inherit; color: var(--fg-muted);
+}
+#transcript .thinking-head::after, #transcript .tool-head::before {
+  content: ""; position: absolute; inset-inline-start: -4px; top: 10px;
+  width: 7px; height: 7px; border: 1px solid var(--fg-faint); border-radius: 50%; background: var(--bg);
+}
+#transcript .tool-group .tool-steps { margin-left: 12px; border: 0; overflow: visible; background: none; }
+#transcript .tool-group .tool { position: relative; overflow: visible; }
+#transcript .tool-group .tool-head { padding-inline: 0 6px; }
+#transcript .tool-group .tool-head::before { inset-inline-start: -16px; }
+#transcript .tool-group .tool.error .tool-head::before { border-color: var(--err); }
+#transcript .tool .status { width: auto; min-width: 14px; font-size: 11px; }
+#transcript .tool.ok .status { color: var(--fg-muted); }
+.tool-outcome:not([hidden]) { display: block; padding: 0 8px 4px 23px; color: var(--err); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#transcript .tool-group .group-head { margin-left: 12px; border: 0; background: none; }
+
+/* Motion communicates the current stage; settled history stays still. */
+.thinking-wave { display: none; }
+.thinking.live .thinking-wave { display: inline-flex; gap: 3px; align-items: center; color: var(--accent); }
+.thinking-wave i { width: 3px; height: 9px; border-radius: 2px; background: currentColor; animation: tau-wave 1.25s ease-in-out infinite; }
+.thinking-wave i:nth-child(2) { animation-delay: .15s; }
+.thinking-wave i:nth-child(3) { animation-delay: .3s; }
+@keyframes tau-wave { 0%, 65%, 100% { transform: scaleY(.42); opacity: .55; } 32% { transform: scaleY(1); opacity: 1; } }
+#transcript .thinking.live .thinking-head::after,
+#transcript .tool.running .tool-head::before { border-color: var(--accent); background: var(--accent); }
+.tool-motion { display: none; }
+.tool.running .tool-motion { display: block; position: relative; overflow: hidden; height: 2px; margin: 0 6px 3px 0; background: var(--accent-muted); }
+.tool.running .tool-motion::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 24%; border-radius: 2px; background: var(--accent); animation: tau-tool-sweep 1.65s ease-in-out infinite; }
+@keyframes tau-tool-sweep { from { transform: translateX(-100%); } to { transform: translateX(420%); } }
+@media (prefers-reduced-motion: reduce) {
+  .thinking-wave i, .tool.running .tool-motion::after { animation: none; }
+}
+
+/* A live receipt: highlight the card itself, even inside folded tool groups. */
+.tool[data-result-flash="ok"] { --receipt-color: var(--ok); }
+.tool[data-result-flash="error"] { --receipt-color: var(--err); }
+.tool[data-result-flash] > .tool-head { animation: tau-tool-receipt .9s ease-out both; }
+@keyframes tau-tool-receipt {
+  0%, 18% { box-shadow: inset 3px 0 var(--receipt-color); background-color: color-mix(in srgb, var(--receipt-color) 18%, transparent); }
+  100% { box-shadow: inset 3px 0 transparent; background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool[data-result-flash] > .tool-head { animation: none; box-shadow: inset 3px 0 var(--receipt-color); }
+}

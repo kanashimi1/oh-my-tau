@@ -3,6 +3,7 @@
 mod adapter;
 mod agent;
 mod approval;
+mod attach;
 mod cli;
 mod compact;
 mod context;
@@ -22,8 +23,10 @@ mod rpc;
 mod runtime;
 mod slash_extra;
 pub mod subcmd;
+mod sync_bridge;
 mod sysprompt;
 mod title;
+mod tool_catalog;
 mod tools;
 mod tree;
 mod tui;
@@ -40,7 +43,14 @@ use cli::{Args, Resume};
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-const HELP: &str = r"usage: omt [--mode text|json|rpc] [-p|--print] [--model provider/id[:thinking]]
+/// Return retained per-turn transient segments to the OS. Purge delay and
+/// generic collection bound steady-state churn, but do not force partially
+/// cached heaps to release their free pages at a turn boundary.
+pub(crate) fn collect_retained_memory() {
+    pa_types::memory_release::collect_mimalloc();
+}
+
+const HELP: &str = r"usage: omt [--mode text|json|watch|rpc] [-p|--print] [--model provider/id[:thinking]]
        [--provider <name>] [--api-key <key>] [--smol <m>] [--slow <m>] [--plan <m>]
        [--cwd DIR] [--add-dir DIR]... [--config FILE]... [--session-dir DIR]
        [-c|--continue] [-r|--resume [ID]] [--fork ID] [--from-claude] [--from-codex]
@@ -51,6 +61,8 @@ const HELP: &str = r"usage: omt [--mode text|json|rpc] [-p|--print] [--model pro
        [--no-extensions] [--no-session] [--no-skills] [--no-rules] [--no-title]
        [--no-lsp] [--no-pty] [--no-ui] [--allow-home] [--auto-approve|--yolo]
        [--approval-mode always-ask|write|yolo] [--export FILE] [--version] [--] <prompt...|@file>
+
+--mode watch          follow a headless run on stderr; final answer remains on stdout
 
 Session control (bare --resume in a terminal opens the session picker; headless
 modes need a session id prefix or path):
@@ -131,6 +143,7 @@ fn resolve_session(dir: &Path, value: &str) -> Option<PathBuf> {
 /// `--session-dir`): ids/the picker also search it; `--continue` stays on the
 /// omp-rs store.
 /// `--session` value naming a session file rather than an id prefix.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // exact `.jsonl` suffix; dot-only names count too
 fn is_session_path(value: &str) -> bool {
     value.contains(std::path::MAIN_SEPARATOR) || value.ends_with(".jsonl")
 }
@@ -174,29 +187,29 @@ fn resolve_resume_target(
             ),
         },
         Some(Resume::Yes) => {
-                // TS opens the session picker (apps/session-picker.ts);
-                // non-TTY keeps the headless error.
-                if std::io::IsTerminal::is_terminal(&std::io::stdin())
-                    && std::io::IsTerminal::is_terminal(&std::io::stdout())
-                {
-                    use omp_tui::overlays::sessions::SessionSource;
-                    let mut sources = vec![SessionSource::new(dir)];
-                    if let Some(ts) = ts_dir {
-                        sources.push(SessionSource::labeled(ts, "ts"));
-                    }
-                    match omp_tui::overlays::sessions::select_session_standalone(
-                        &sources,
-                        "Resume session",
-                    ) {
-                        Some(p) => Ok(Some(p)),
-                        None => bail!("resume cancelled"),
-                    }
-                } else {
-                    bail!(
-                        "omt: bare --resume needs the interactive session picker; pass a session id prefix or path"
-                    )
+            // TS opens the session picker (apps/session-picker.ts);
+            // non-TTY keeps the headless error.
+            if std::io::IsTerminal::is_terminal(&std::io::stdin())
+                && std::io::IsTerminal::is_terminal(&std::io::stdout())
+            {
+                use omp_tui::overlays::sessions::SessionSource;
+                let mut sources = vec![SessionSource::new(dir)];
+                if let Some(ts) = ts_dir {
+                    sources.push(SessionSource::labeled(ts, "ts"));
                 }
+                match omp_tui::overlays::sessions::select_session_standalone(
+                    &sources,
+                    "Resume session",
+                ) {
+                    Some(p) => Ok(Some(p)),
+                    None => bail!("resume cancelled"),
+                }
+            } else {
+                bail!(
+                    "omt: bare --resume needs the interactive session picker; pass a session id prefix or path"
+                )
             }
+        }
         None => {
             if continue_prev {
                 // TS starts a fresh session when there is no previous one.
@@ -246,6 +259,24 @@ fn ensure_mimalloc_env() {
 }
 
 #[allow(clippy::too_many_lines)] // sequential startup guard clauses; mirrors omp's main flow
+/// Path to re-launch this binary for child processes (subagents, eval agents).
+///
+/// After an in-place rebuild (`cargo build` replaces the file) Linux reports
+/// `current_exe()` as `<path> (deleted)`, and spawning that fails, so every
+/// subagent of a long-running session died with "No such file or directory".
+/// The rebuilt binary at the original path is the right one to run.
+pub(crate) fn respawn_exe() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("omt"));
+    strip_deleted_suffix(&exe).unwrap_or(exe)
+}
+
+fn strip_deleted_suffix(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let live = exe.to_str()?.strip_suffix(" (deleted)")?;
+    let live = std::path::PathBuf::from(live);
+    live.is_file().then_some(live)
+}
+
+#[allow(clippy::disallowed_methods)] // entry point: sync main drives the process runtime
 fn main() -> Result<()> {
     // Sandbox self-relaunch: `omt` acts as its own confinement launcher
     // (`omt __sandbox-exec ...`, features/sandbox.rs). This must run before
@@ -256,6 +287,8 @@ fn main() -> Result<()> {
         let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
         omp_sandbox::exec_confined(&argv);
     }
+    // Before any thread exists: removing an env var is not thread-safe.
+    rpc::take_detached_socket_env();
     // The rpc/print loop is strictly sequential; a multi-thread runtime costs
     // ~20-30 ms CPU/turn in scheduler overhead (measured, RPC12 team run).
     // Run those modes on a current-thread runtime; interactive TUI keeps the
@@ -274,10 +307,21 @@ fn main() -> Result<()> {
             .enable_all()
             .build()
     }
-    .expect("tokio runtime");
-    rt.block_on(async_main())
+    .unwrap_or_else(|error| {
+        eprintln!("failed to start the tokio runtime: {error}");
+        std::process::exit(1);
+    });
+    let result = rt.block_on(async_main());
+    // Print/rpc runtimes are intentionally leaked (the process is about to
+    // exit; Runtime::drop never runs), so hub auto-claims are released here
+    // for every normal return — driven by a final block_on so the endpoint
+    // task makes progress even on the current-thread rpc/print runtime;
+    // exit() carries the sync hook for error paths.
+    rt.block_on(tools::a2a::shutdown_all_hub_endpoints_async());
+    result
 }
 
+#[allow(clippy::too_many_lines)] // sequential startup and mode dispatch; mirrors omp's main flow
 async fn async_main() -> Result<()> {
     ensure_mimalloc_env();
     let mut args = parse_args()?;
@@ -329,9 +373,7 @@ async fn async_main() -> Result<()> {
         bail!("omt: --mode {mode} is not supported (no {mode} subsystem)");
     }
     if !args.config.is_empty() || !args.add_dir.is_empty() {
-        eprintln!(
-            "omt: --config/--add-dir parsed but their subsystems are not in omt; ignored"
-        );
+        eprintln!("omt: --config/--add-dir parsed but their subsystems are not in omt; ignored");
     }
 
     let mut cwd = match args.cwd {
@@ -343,9 +385,7 @@ async fn async_main() -> Result<()> {
     if !args.allow_home {
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             if cwd == home.canonicalize().unwrap_or(home) {
-                eprintln!(
-                    "omt: started in ~; switching to a temp dir (pass --allow-home to stay)"
-                );
+                eprintln!("omt: started in ~; switching to a temp dir (pass --allow-home to stay)");
                 cwd = std::env::temp_dir();
             }
         }
@@ -461,16 +501,17 @@ async fn async_main() -> Result<()> {
         Some(e) => e.tools().await.unwrap_or_default(),
         None => Vec::new(),
     };
-    let context_strategy = context::Kind::resolve(
+    let settings = omp_settings::Settings::load(&cwd);
+    let (context_strategy, context_variant) = context::Kind::resolve_for_model(
         args.context_strategy.as_deref(),
-        &omp_settings::Settings::load(&cwd),
+        &settings,
+        &selected.model.id,
     )
     .map_err(|e| anyhow::anyhow!(e))?;
     context::set_active(context_strategy);
     // `/sandbox` (features/sandbox.rs): `--sandbox` or the `sandbox.enabled`
     // setting turns on Landlock/seccomp confinement for tool subprocesses.
-    if args.sandbox
-        || omp_settings::Settings::load(&cwd).get_bool("sandbox.enabled") == Some(true)
+    if args.sandbox || omp_settings::Settings::load(&cwd).get_bool("sandbox.enabled") == Some(true)
     {
         crate::features::sandbox::set_enabled(true);
     }
@@ -480,14 +521,16 @@ async fn async_main() -> Result<()> {
         &cwd,
         extensions.as_ref(),
     );
-    let (agent, target) = agent::build_agent(
+    let (agent, target, tool_projection) = agent::build_agent(
         &cwd,
         selected,
         extra_tools,
         extensions.as_ref(),
         &sp_opts,
         context_strategy,
-    )?;
+        context_variant.as_ref(),
+    )
+    .await?;
     // eval's in-cell bridge: `tool.<name>` dispatches to the session's tools, and
     // completion()/judge() need the live provider target.
     crate::tools::eval_bridge::set_session_tools(agent.tools().await);
@@ -557,8 +600,18 @@ async fn async_main() -> Result<()> {
             crate::slash_extra::mark_interactive_ui();
         }
         let result = match extensions.as_ref() {
-            Some(e) => rpc::run_with(agent, target, cwd, persistence, Some(e.rpc_on_start())).await,
-            None => rpc::run(agent, target, cwd, persistence).await,
+            Some(e) => {
+                rpc::run_with(
+                    agent,
+                    target,
+                    cwd,
+                    persistence,
+                    Some(e.rpc_on_start()),
+                    tool_projection,
+                )
+                .await
+            }
+            None => rpc::run(agent, target, cwd, persistence, tool_projection).await,
         };
         if let Some(e) = &extensions {
             e.shutdown().await;
@@ -580,17 +633,36 @@ async fn async_main() -> Result<()> {
         && std::io::IsTerminal::is_terminal(&std::io::stdout())
     {
         let persistence = session.map_err(|e| anyhow::anyhow!("session file: {e:#}"))?;
+        // A session the web/desktop hub already runs is joined, not opened a
+        // second time (one writer per session file).
+        if let Some(path) = &resume_target {
+            if let Some(id) = attach::agent_for_session(path).await {
+                persistence.discard_pristine();
+                if let Some(e) = &extensions {
+                    e.shutdown().await;
+                }
+                return attach::attach(&id).await;
+            }
+        }
+        let tui_cwd = cwd.clone();
         let result = tui::run(
             agent,
             target,
             cwd,
             persistence,
+            tool_projection,
             resume_target,
             extensions.clone(),
         )
         .await;
         if let Some(e) = &extensions {
             e.shutdown().await;
+        }
+        // `/desktop`: the TUI released the session; move it to the hub and
+        // continue as `omt attach` in this terminal.
+        if let Some(path) = tui::take_handoff() {
+            result?;
+            return attach::handoff(&path, &tui_cwd).await;
         }
         return result;
     }
@@ -613,6 +685,7 @@ async fn async_main() -> Result<()> {
     let run = run_print(
         agent,
         target,
+        tool_projection,
         cwd,
         session,
         resume_target,
@@ -621,6 +694,7 @@ async fn async_main() -> Result<()> {
         prompt,
         images,
         extensions.as_ref(),
+        args.mode.as_deref() == Some("watch"),
         if args.mode.as_deref() == Some("json") {
             ext::ExtMode::Json
         } else {
@@ -704,6 +778,7 @@ fn last_thinking(messages: &[pa_agent::types::AgentMessage]) -> Option<String> {
 /// TS `postmortem.register("lsp-shutdown", …)`: the LSP client registry is a
 /// process static (it never drops), so `shutdown_all` must run explicitly on
 /// every exit path instead of relying on `kill_on_drop`.
+#[allow(clippy::disallowed_methods)] // exit path: block_on runs via block_in_place or a fresh runtime off the executor
 fn shutdown_lsp() {
     // Exit paths run inside the main tokio runtime: parking the worker via
     // `block_in_place` and driving the shutdown on the entered runtime (a
@@ -736,21 +811,26 @@ fn exit(code: i32) -> ! {
     if let Some(h) = herdr::global() {
         h.release_blocking();
     }
+    // A2A hub: exit() also bypasses the per-runtime endpoint shutdown —
+    // release this process's auto-claims (bounded, no-op without endpoints).
+    tools::a2a::shutdown_all_hub_endpoints();
     shutdown_lsp();
     std::process::exit(code);
 }
 
-/// Print-mode run: extension lifecycle hook points, optional session resume
-/// (`--resume`/`--continue`/`--fork`), then the single prompt.
-#[allow(clippy::too_many_arguments)] // print-mode run context; mirrors omp's runPrint signature
 /// Set when print mode answered a handled slash command with its output
 /// (no model turn ran, so "no assistant response" is not an error).
 static PRINTED_COMMAND_OUTPUT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Print-mode run: extension lifecycle hook points, optional session resume
+/// (`--resume`/`--continue`/`--fork`), then the single prompt.
+#[allow(clippy::too_many_arguments)] // print-mode run context; mirrors omp's runPrint signature
+#[allow(clippy::too_many_lines)]
 async fn run_print(
     agent: pa_agent::agent::Agent,
     target: agent::Target,
+    tool_projection: crate::methodology::ToolProjection,
     cwd: PathBuf,
     persist: Option<persist::Persistence>,
     resume: Option<PathBuf>,
@@ -759,9 +839,11 @@ async fn run_print(
     prompt: String,
     images: Vec<pa_agent::types::ImageContent>,
     extensions: Option<&std::sync::Arc<ext::Extensions>>,
+    watch: bool,
     mode: ext::ExtMode,
 ) -> Result<Vec<pa_agent::types::AgentMessage>> {
     let Some(persist) = persist else {
+        anyhow::ensure!(!watch, "--mode watch requires a working session runtime");
         // No session persistence: replaying a transcript is impossible; a
         // direct one-shot prompt matches the old ephemeral behavior.
         if resume.is_some() {
@@ -801,7 +883,8 @@ async fn run_print(
     }
     let agent = std::sync::Arc::new(agent);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
-    let rt = runtime::Runtime::start(agent.clone(), target, cwd, persist, tx).await;
+    let rt =
+        runtime::Runtime::start(agent.clone(), target, cwd, persist, tx, tool_projection).await;
     if let Some(path) = resume {
         // `--resume`/`--continue` keep appending to the same session file; `--fork`
         // writes a new one (in the `--session-dir` store when relocated).
@@ -843,22 +926,129 @@ async fn run_print(
         crate::rpc::slash::Outcome::Prompt(expanded) => prompt = expanded,
         crate::rpc::slash::Outcome::NotSlash => {}
     }
-    // Nothing else reads the UI frame stream in print mode.
-    drop(rx);
-    if !prompt.is_empty() || !images.is_empty() {
-        rt.prompt(None, &prompt, None, images)
-            .await
-            .map_err(|e| anyhow::anyhow!(e.message))?;
+    let run = async {
+        if !prompt.is_empty() || !images.is_empty() {
+            rt.prompt(None, &prompt, None, images)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+        }
+        rt.wait_settled().await;
+        anyhow::Ok(())
+    };
+    if watch {
+        let mut observer = WatchProgress::default();
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+                result = &mut run => {
+                    while let Ok(frame) = rx.try_recv() { observer.frame(&frame); }
+                    result?;
+                    break;
+                }
+                Some(frame) = rx.recv() => observer.frame(&frame),
+            }
+        }
+    } else {
+        drop(rx);
+        run.await?;
     }
-    rt.wait_settled().await;
     // The automatic title request rides the session lifecycle (TS ties it to
     // the session, not a single turn); let it land before the process exits.
     rt.wait_for_title().await;
     Ok(agent.messages_snapshot().await.into_vec())
 }
 
+#[derive(Default)]
+struct WatchProgress {
+    settled_output: u64,
+    partial_bytes: usize,
+    last_tick: Option<std::time::Instant>,
+}
+
+impl WatchProgress {
+    fn frame(&mut self, frame: &serde_json::Value) {
+        match frame["type"].as_str() {
+            Some("agent_start") => eprintln!("[omt] working"),
+            Some("message_update") => {
+                let event = &frame["assistantMessageEvent"];
+                if !matches!(
+                    event["type"].as_str(),
+                    Some("text_delta" | "thinking_delta" | "toolcall_delta")
+                ) {
+                    return;
+                }
+                self.partial_bytes = self
+                    .partial_bytes
+                    .saturating_add(event["delta"].as_str().map_or(0, str::len));
+                if self.last_tick.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+                    let actual = frame["message"]["usage"]["output"]
+                        .as_u64()
+                        .filter(|n| *n > 0);
+                    let marker = if actual.is_some() { "" } else { "≈" };
+                    let n = actual.unwrap_or(self.partial_bytes.div_ceil(4) as u64);
+                    eprintln!(
+                        "[omt] generating · ↓{marker}{} tok",
+                        self.settled_output.saturating_add(n)
+                    );
+                    self.last_tick = Some(std::time::Instant::now());
+                }
+            }
+            Some("tool_execution_start" | "tool_execution_end") => {
+                let state = if frame["type"] == "tool_execution_start" {
+                    "running"
+                } else if frame["isError"] == true {
+                    "failed"
+                } else {
+                    "finished"
+                };
+                let tool = frame["toolName"]
+                    .as_str()
+                    .unwrap_or("tool")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(80)
+                    .collect::<String>();
+                eprintln!("[omt] {tool}: {state}");
+            }
+            Some("message_end") if frame["message"]["role"] == "assistant" => {
+                self.partial_bytes = 0;
+                self.last_tick = None;
+                let usage = &frame["message"]["usage"];
+                if let Some(n) = usage["output"].as_u64() {
+                    self.settled_output = self.settled_output.saturating_add(n);
+                    let input = ["input", "cacheRead", "cacheWrite"]
+                        .into_iter()
+                        .fold(0u64, |acc, key| {
+                            acc.saturating_add(usage[key].as_u64().unwrap_or(0))
+                        });
+                    eprintln!(
+                        "[omt] response complete · ↑{input} ↓{n} tok · ↓{} run total",
+                        self.settled_output
+                    );
+                }
+            }
+            Some("agent_end") => eprintln!("[omt] settled"),
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn respawn_exe_strips_deleted_suffix_when_rebuilt_binary_exists() {
+        let dir = std::env::temp_dir().join(format!("omt-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("omt");
+        std::fs::write(&live, b"").unwrap();
+        let deleted = std::path::PathBuf::from(format!("{} (deleted)", live.display()));
+        assert_eq!(super::strip_deleted_suffix(&deleted), Some(live.clone()));
+        assert_eq!(super::strip_deleted_suffix(&live), None);
+        std::fs::remove_file(&live).unwrap();
+        assert_eq!(super::strip_deleted_suffix(&deleted), None);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     /// Review #2: the exit helper's shutdown leg must complete cleanly with an
     /// empty registry (a no-op, but proves the runtime dance is sound).
     #[test]

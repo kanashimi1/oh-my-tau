@@ -202,8 +202,7 @@ fn task_targets(
     }
     if present(entry.phase.as_deref()).is_some() {
         return resolve_phase(phases, entry.phase.as_deref(), errors)
-            .map(|pi| (0..phases[pi].tasks.len()).map(|ti| (pi, ti)).collect())
-            .unwrap_or_default();
+            .map_or_default(|pi| (0..phases[pi].tasks.len()).map(|ti| (pi, ti)).collect());
     }
     phases
         .iter()
@@ -804,7 +803,7 @@ mod tests {
     #[test]
     fn replays_ts_golden_transcripts() {
         let scenarios: Vec<Value> = serde_json::from_str(GOLDEN).unwrap();
-        assert!(!scenarios.is_empty());
+        assert_ne!(scenarios, [] as [serde_json::Value; 0]);
         for scenario in &scenarios {
             let name = scenario["name"].as_str().unwrap();
             let tool = TodoTool::with_phases(Vec::new());

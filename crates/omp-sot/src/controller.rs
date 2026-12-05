@@ -229,9 +229,9 @@ mod tests {
     #[test]
     fn select_empty_and_zero_budget() {
         let op = TrainingFreeEvidence::new();
-        assert!(op.select(&Trajectory::new(), 3).is_empty());
+        assert_eq!(op.select(&Trajectory::new(), 3), [] as [usize; 0]);
         let traj = traj_with(&[state(0.0, 0.0, 0.0, 0.0)]);
-        assert!(op.select(&traj, 0).is_empty());
+        assert_eq!(op.select(&traj, 0), [] as [usize; 0]);
     }
 
     #[test]

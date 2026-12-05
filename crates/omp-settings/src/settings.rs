@@ -181,15 +181,12 @@ impl Settings {
     /// Effective string-array value.
     #[must_use]
     pub fn get_string_array(&self, id: &str) -> Vec<String> {
-        self.get(id)
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(ToOwned::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.get(id).as_array().map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                .collect()
+        })
     }
 
     /// Effective record value (`modelRoles`-style string maps).
@@ -252,18 +249,15 @@ impl Settings {
     /// Named model presets (`modelPresets`, TS default `{}`).
     #[must_use]
     pub fn model_presets(&self) -> BTreeMap<String, ModelPreset> {
-        self.get("modelPresets")
-            .as_object()
-            .map(|obj| {
-                obj.iter()
-                    .filter_map(|(k, v)| {
-                        serde_json::from_value::<ModelPreset>(v.clone())
-                            .ok()
-                            .map(|preset| (k.clone(), preset))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.get("modelPresets").as_object().map_or_default(|obj| {
+            obj.iter()
+                .filter_map(|(k, v)| {
+                    serde_json::from_value::<ModelPreset>(v.clone())
+                        .ok()
+                        .map(|preset| (k.clone(), preset))
+                })
+                .collect()
+        })
     }
 }
 
@@ -288,7 +282,7 @@ impl Settings {
     pub fn model_tags(&self) -> BTreeMap<String, ModelTagDef> {
         self.get("modelTags")
             .as_object()
-            .map(|obj| -> BTreeMap<String, ModelTagDef> {
+            .map_or_default(|obj| -> BTreeMap<String, ModelTagDef> {
                 obj.iter()
                     .filter_map(|(k, v)| {
                         serde_json::from_value::<ModelTagDef>(v.clone())
@@ -297,7 +291,6 @@ impl Settings {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Model cycle order (TS default `["smol", "default", "slow"]`).
@@ -544,6 +537,8 @@ fn deep_merge(base: &mut Map<String, Value>, over: Map<String, Value>) {
     }
 }
 
+// invariant: entry replaced with/inserted as Object above, so as_object_mut is Some.
+#[allow(clippy::expect_used)]
 fn set_path(base: &mut Map<String, Value>, id: &str, value: Value) {
     let mut segments = id.split('.').peekable();
     let mut current = base;
@@ -640,6 +635,8 @@ fn parse_env_value(def: &SettingDef, raw: &str) -> Option<Value> {
 
 /// Dotted paths in `merged` that no registered setting explains: not an exact id,
 /// not a group prefix of one, and not inside a `record`-typed subtree.
+// invariant: is_object()/as_object() checked on the same line, so the object view is Some.
+#[allow(clippy::expect_used)]
 fn collect_unknown(merged: &Map<String, Value>) -> Vec<String> {
     let mut unknown = Vec::new();
     let mut stack: Vec<(String, &Map<String, Value>)> = vec![(String::new(), merged)];

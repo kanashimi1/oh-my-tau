@@ -77,8 +77,7 @@ impl ModelView {
         let current: Vec<&str> = thinking
             .get("efforts")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
         if derived == current || derived.is_empty() {
             return;
         }
@@ -145,8 +144,7 @@ impl ModelView {
             .as_ref()
             .and_then(|t| t.get("efforts"))
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default()
+            .map_or_default(|a| a.iter().filter_map(Value::as_str).collect())
     }
 
     /// `thinking.effortMap[effort]`.

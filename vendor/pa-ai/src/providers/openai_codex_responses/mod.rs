@@ -323,6 +323,8 @@ async fn run_stream(
         timeout_ms: options.base.timeout_ms,
         connection: crate::utils_inner::stream_failure::ConnectionErrorProfile::RawFetch,
         transport: crate::utils_inner::http::Transport::Http1,
+        stream_idle_timeout_ms: None,
+        stream_first_event_timeout_ms: None,
     })
     .await?;
 
@@ -410,10 +412,9 @@ async fn run_websocket_attempt(
     // continuation still works via connection-scoped previous_response_id state.
     let full_body = body;
     let continuation = if use_cached_context && connection.cached {
-        take_continuation_for(
-            session_id.expect("cached connections are session-scoped"),
-            connection.connection_id,
-        )
+        session_id.map_or_default(|session_id| {
+            take_continuation_for(session_id, connection.connection_id)
+        })
     } else {
         None
     };

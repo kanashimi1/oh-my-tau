@@ -88,8 +88,7 @@ pub fn judge_files(
             .map_or_else(
                 || {
                     f.file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default()
+                        .map_or_default(|s| s.to_string_lossy().into_owned())
                 },
                 str::to_owned,
             );

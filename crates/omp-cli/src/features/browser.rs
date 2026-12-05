@@ -132,8 +132,7 @@ fn discover_chrome() -> Option<PathBuf> {
 fn temp_stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default()
+        .map_or_default(|d| d.as_nanos())
 }
 
 /// One CDP request/response over a fresh websocket connection.
@@ -347,6 +346,25 @@ async fn browser_screenshot(port: u16) -> Result<String> {
 
 /// Slash-command entry point for `/browser`.
 pub async fn command(rt: &std::sync::Arc<Runtime>, args: &str) -> Outcome {
+    command_inner(rt, args).await
+}
+
+async fn command_inner(rt: &std::sync::Arc<Runtime>, args: &str) -> Outcome {
+    // UI surfaces: bare `/browser open` asks for the URL instead of usage text.
+    if args.trim().eq_ignore_ascii_case("open") && crate::slash_extra::dialog::has_ui() {
+        let Some(url) = crate::slash_extra::dialog::input(rt, "Open URL", Some("https://…"))
+            .await
+            .and_then(|u| {
+                let u = u.trim().to_string();
+                (!u.is_empty()).then_some(u)
+            })
+        else {
+            return Outcome::Handled {
+                agent_invoked: false,
+            };
+        };
+        return Box::pin(command_inner(rt, &format!("open {url}"))).await;
+    }
     let out = match run_browser(args).await {
         Ok(text) | Err(text) => text,
     };
@@ -446,6 +464,7 @@ mod tests {
         assert_eq!(SHOT_TOOLS[2].0, "gnome-screenshot");
     }
 
+    #[allow(clippy::disallowed_methods)] // Tokio drives this async test on its own runtime.
     #[tokio::test]
     async fn browser_usage_errors() {
         assert!(run_browser("").await.unwrap_err().contains("usage"));

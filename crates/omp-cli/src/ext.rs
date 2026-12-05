@@ -4,9 +4,10 @@
 //! registers extension tools, serves host->core requests (`append_entry`,
 //! `send_message`, ui frames), and emits omp lifecycle events.
 
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -98,10 +99,11 @@ pub fn has_extensions(extra: &[PathBuf]) -> bool {
     entries.flatten().any(|entry| {
         let path = entry.path();
         if path.is_dir() {
-            ["index.ts", "index.js"].iter().any(|i| path.join(i).is_file())
+            ["index.ts", "index.js"]
+                .iter()
+                .any(|i| path.join(i).is_file())
         } else {
-            path.extension()
-                .is_some_and(|e| e == "ts" || e == "js")
+            path.extension().is_some_and(|e| e == "ts" || e == "js")
         }
     })
 }
@@ -168,16 +170,14 @@ fn shared_socket_path(script: &Path, extra: &[PathBuf]) -> Option<PathBuf> {
             .join("run"),
     };
     let stamp = |p: &Path| {
-        std::fs::metadata(p)
-            .map(|m| {
-                let t = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                format!("{}:{t}", m.len())
-            })
-            .unwrap_or_default()
+        std::fs::metadata(p).map_or_default(|m| {
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}:{t}", m.len())
+        })
     };
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let script = canon(script);
@@ -565,17 +565,8 @@ impl crate::runtime::CompactionHooks for CompactBridge {
 impl Live {
     /// ctx merged into the host on each emit: the cheap snapshot, plus the branch once per change.
     fn provide(&self) -> Option<Value> {
-        let mut out = self
-            .snap
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(b) = self
-            .branch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        let mut out = self.snap.lock().clone();
+        if let Some(b) = self.branch.lock().take() {
             out.insert(
                 "leafId".into(),
                 b.as_array()
@@ -647,10 +638,7 @@ impl Extensions {
             )
             .await?;
         for err in &loaded.errors {
-            eprintln!(
-                "omt: extension failed to load: {}: {}",
-                err.path, err.error
-            );
+            eprintln!("omt: extension failed to load: {}: {}", err.path, err.error);
         }
 
         let ext = Arc::new(Self {
@@ -701,10 +689,7 @@ impl Extensions {
             Box::pin(async move {
                 let result = fut.await?;
                 if result.as_ref().is_some_and(|r| r.block) {
-                    blocked
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(id);
+                    blocked.lock().insert(id);
                 }
                 Ok(result)
             })
@@ -768,10 +753,7 @@ impl Extensions {
         model: &str,
     ) -> Result<()> {
         {
-            let mut ctx = self
-                .ctx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut ctx = self.ctx.lock();
             ctx.session_id = session_id.to_string();
             ctx.session_file = session_file.map(Path::to_path_buf);
             ctx.model = model.to_string();
@@ -790,10 +772,7 @@ impl Extensions {
     /// Transport failure.
     pub async fn set_session_name(&self, name: Option<String>) -> Result<()> {
         let ready = {
-            let mut ctx = self
-                .ctx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut ctx = self.ctx.lock();
             ctx.session_name = name;
             !ctx.session_id.is_empty()
         };
@@ -809,10 +788,7 @@ impl Extensions {
     /// Transport failure.
     async fn send_ctx(&self) -> Result<()> {
         let body = {
-            let ctx = self
-                .ctx
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ctx = self.ctx.lock();
             json!({
                 "sessionId": ctx.session_id,
                 "sessionFile": ctx.session_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -844,10 +820,7 @@ impl Extensions {
         // prompt): start every prompt from the base prompt, never from the last override.
         let mut base = agent.system_prompt().await;
         let restore = {
-            let mut applied = self
-                .prompt_override
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut applied = self.prompt_override.lock();
             applied
                 .take()
                 .filter(|(_, set)| base == *set)
@@ -863,10 +836,7 @@ impl Extensions {
             .await?;
         if let Some(list) = outcome.system_prompt {
             let joined = list.join("\n\n");
-            *self
-                .prompt_override
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((base, joined.clone()));
+            *self.prompt_override.lock() = Some((base, joined.clone()));
             agent.set_system_prompt(joined).await;
         }
         // Injected messages ride the prompt (TS `#promptAgent`: `[user, ...injected]`), so they get
@@ -902,10 +872,7 @@ impl Extensions {
     /// lifecycle forwarding (`agent_*`, `turn_*`, `message_*`,
     /// `tool_execution_*`, `session_stop`).
     pub fn attach(self: &Arc<Self>, rt: Arc<Runtime>) {
-        *self
-            .rt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rt.clone());
+        *self.rt.lock() = Some(rt.clone());
         self.serve_incoming(&rt);
         rt.set_compaction_hooks(Some(Arc::new(CompactBridge {
             host: self.host.clone(),
@@ -933,9 +900,7 @@ impl Extensions {
         tokio::spawn(async move {
             ext.refresh_live(&rt, true).await;
             let sub = ext.subscribe_lifecycle(rt).await;
-            *ext.sub
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sub);
+            *ext.sub.lock() = Some(sub);
             // Hold the subscription for the session's lifetime.
             std::future::pending::<()>().await;
         });
@@ -946,10 +911,7 @@ impl Extensions {
     /// host has a fresh channel; the previous consumer's task ends when its
     /// sender drops).
     fn responder(&self, rt: &Arc<Runtime>) -> Arc<dyn omp_ext::lifecycle::HostResponder> {
-        let mode = *self
-            .mode
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mode = *self.mode.lock();
         Arc::new(RuntimeResponder {
             rt: Arc::downgrade(rt),
             mode,
@@ -959,21 +921,12 @@ impl Extensions {
     /// Declare the serving mode before [`Self::attach`]: sets `ctx.mode` / `hasUI` like TS
     /// (`print`/`json`: no UI; `rpc` and `tui`: a UI context exists).
     fn mode(&self) -> ExtMode {
-        *self
-            .mode
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *self.mode.lock()
     }
 
     pub fn set_mode(&self, mode: ExtMode) {
-        *self
-            .mode
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
-        let mut ctx = self
-            .ctx
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *self.mode.lock() = mode;
+        let mut ctx = self.ctx.lock();
         ctx.has_ui = mode.has_ui();
         ctx.mode = mode.name();
     }
@@ -1028,24 +981,12 @@ impl Extensions {
             )
             .await?;
         for err in &loaded.errors {
-            eprintln!(
-                "omt: extension failed to load: {}: {}",
-                err.path, err.error
-            );
+            eprintln!("omt: extension failed to load: {}: {}", err.path, err.error);
         }
         self.send_ctx().await?;
-        *self
-            .live
-            .branch_len
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.live.branch_len.lock() = None;
         emit_silent(self.host.emit_session_start(None).await);
-        if let Some(rt) = self
-            .rt
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-        {
+        if let Some(rt) = self.rt.lock().clone() {
             self.serve_incoming(&rt);
         }
         Ok(())
@@ -1114,11 +1055,7 @@ impl Extensions {
         let usage = rt.context_usage_value().await;
         let streaming = rt.agent.is_streaming().await;
         {
-            let mut snap = self
-                .live
-                .snap
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut snap = self.live.snap.lock();
             snap.insert("idle".into(), json!(!streaming));
             snap.insert("pending".into(), json!(rt.has_pending_messages()));
             snap.insert("contextUsage".into(), usage.unwrap_or(Value::Null));
@@ -1137,40 +1074,26 @@ impl Extensions {
         let path = rt.session_file();
         let len = std::fs::metadata(&path).map_or(0, |m| m.len());
         {
-            let mut seen = self
-                .live
-                .branch_len
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut seen = self.live.branch_len.lock();
             if seen.as_ref().is_some_and(|(p, l)| *p == path && *l == len) {
                 return;
             }
             *seen = Some((path, len));
         }
         let Ok(entries) = rt.entries() else { return };
-        let branch = omp_session::tree::leaf_id(&entries)
-            .map(|leaf| {
-                omp_session::tree::branch_path(&entries, leaf)
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<Value>>()
-            })
-            .unwrap_or_default();
-        *self
-            .live
-            .branch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Value::Array(branch));
+        let branch = omp_session::tree::leaf_id(&entries).map_or_default(|leaf| {
+            omp_session::tree::branch_path(&entries, leaf)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<Value>>()
+        });
+        *self.live.branch.lock() = Some(Value::Array(branch));
     }
 
     /// Send the runtime's current session id/file/model/name to the host.
     async fn push_session_ctx(&self, rt: &Runtime) {
         // A new session invalidates the cached branch.
-        *self
-            .live
-            .branch_len
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self.live.branch_len.lock() = None;
         self.refresh_live(rt, true).await;
         let model = rt.agent.model().await;
         let model_ref = format!("{}/{}", model.provider, model.id);
@@ -1213,11 +1136,7 @@ impl Extensions {
     /// Emit `session_shutdown` and stop the host.
     pub async fn shutdown(&self) {
         emit_silent(self.host.emit_session_shutdown(None).await);
-        let deferred = self
-            .deferred_agent_end
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let deferred = self.deferred_agent_end.lock().take();
         if let Some(messages) = deferred {
             emit_silent(self.host.emit_agent_end(messages, None, None).await);
         }
@@ -1282,6 +1201,7 @@ fn handle_notification(rt: &Arc<Runtime>, msg: HostMessage) {
 impl Extensions {
     /// Forward agent events to host lifecycle handlers. Handler errors are
     /// logged, never fatal to the run.
+    #[allow(clippy::too_many_lines)] // lifecycle fan-out: one forwarding arm per host event
     async fn subscribe_lifecycle(self: &Arc<Self>, rt: Arc<Runtime>) -> Subscription {
         // `session_stop` runs from the loop's continuation hook: it fires when
         // the agent would otherwise stop, so `decision: "block"` /
@@ -1358,12 +1278,12 @@ impl Extensions {
                         }
                     }
                     let mut pending: Vec<AgentEvent> = std::mem::take(
-                        &mut *held.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                        &mut *held.lock(),
                     );
                     if let AgentEvent::ToolExecutionEnd { tool_call_id: end_id, .. } = &event {
                         if pending.iter().any(|e| matches!(e, AgentEvent::ToolExecutionStart { tool_call_id, .. } if tool_call_id == end_id)) {
                             pending.push(event);
-                            *held.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = pending;
+                            *held.lock() = pending;
                             return Ok(());
                         }
                     }
@@ -1375,7 +1295,7 @@ impl Extensions {
                         && matches!(&event, AgentEvent::MessageStart { message } if input_role(message))
                     {
                         forward_event(&host, &turn, &stop, &updates, &event);
-                        *held.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = pending;
+                        *held.lock() = pending;
                         return Ok(());
                     }
                     if !pending.is_empty() {
@@ -1402,7 +1322,7 @@ impl Extensions {
                     }
                     if let AgentEvent::AgentEnd { messages } = &event {
                         if matches!(ext.mode(), ExtMode::Print | ExtMode::Json) {
-                            *deferred_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            *deferred_end.lock() =
                                 Some(messages.iter().map(message_value).collect());
                             return Ok(());
                         }
@@ -1412,12 +1332,11 @@ impl Extensions {
                         AgentEvent::MessageEnd { message } => input_role(message),
                         AgentEvent::ToolExecutionStart { tool_call_id, .. } => blocked_calls
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .contains(tool_call_id),
                         _ => false,
                     };
                     if delay {
-                        held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(event);
+                        held.lock().push(event);
                         return Ok(());
                     }
                     forward_event(&host, &turn, &stop, &updates, &event);
@@ -1443,15 +1362,11 @@ async fn session_stop_continuation(
 ) -> Vec<AgentMessage> {
     if !host.has_handlers("session_stop") {
         // Same end state as an empty outcome below, without serializing the run's messages.
-        *stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = StopState::default();
+        *stop.lock() = StopState::default();
         return Vec::new();
     }
     let (hook_active, continuations) = {
-        let s = stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = stop.lock();
         (s.hook_active, s.continuations)
     };
     let event = LifecycleEvent::SessionStop {
@@ -1474,15 +1389,11 @@ async fn session_stop_continuation(
         }
     };
     let Some(text) = stop_continuation_text(&outcome) else {
-        *stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = StopState::default();
+        *stop.lock() = StopState::default();
         return Vec::new();
     };
     {
-        let mut s = stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut s = stop.lock();
         if !outcome.block {
             if continuations >= SESSION_STOP_CONTINUATION_CAP {
                 eprintln!("omt: session_stop continuation cap reached");
@@ -1535,9 +1446,7 @@ fn notify_update(
     message: &AgentMessage,
     ame: &pa_agent::stream::AssistantMessageEvent,
 ) {
-    let mut enc = updates
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut enc = updates.lock();
     if !host.has_handlers("message_update") {
         // Nothing reaches the host: its chain (if any) is stale from here on.
         enc.invalidate();
@@ -1582,9 +1491,7 @@ fn forward_event(
         AgentEvent::AgentStart => {
             // A new run resets the session_stop continuation bookkeeping
             // (TS `#resetSessionStopContinuationState` on generation change).
-            *stop
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = StopState::default();
+            *stop.lock() = StopState::default();
             notify(host, "agent_start", || LifecycleEvent::AgentStart);
         }
         AgentEvent::AgentEnd { messages } => {
@@ -1626,10 +1533,7 @@ fn forward_event(
         }
         AgentEvent::MessageStart { message } => {
             // Sync point: a new message always starts a fresh delta chain.
-            updates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_boundary();
+            updates.lock().message_boundary();
             notify(host, "message_start", || LifecycleEvent::MessageStart {
                 message: message_value(message),
             });
@@ -1639,10 +1543,7 @@ fn forward_event(
             assistant_message_event,
         } => notify_update(host, updates, message, assistant_message_event),
         AgentEvent::MessageEnd { message } => {
-            updates
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .message_boundary();
+            updates.lock().message_boundary();
             notify(host, "message_end", || LifecycleEvent::MessageEnd {
                 message: message_value(message),
             });
@@ -1729,7 +1630,11 @@ impl AgentTool for ExtTool {
                 // host: cancel it there too (`cancel_tool`), like an
                 // AbortSignal reaching a TS extension tool.
                 () = signal.aborted() => {
-                    let _ = host.cancel_tool(&tool_call_id).await;
+                    // Capability-gated: only send cancel_tool when the host
+                    // declared it in load (legacy hosts don't know it).
+                    if host.supports("cancel_tool") {
+                        let _ = host.cancel_tool(&tool_call_id).await;
+                    }
                     bail!("extension tool '{}' cancelled", self.info.name);
                 }
                 res = tokio::time::timeout(tool_timeout(), call) => res
@@ -1772,6 +1677,7 @@ impl AgentTool for ExtTool {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests: throwaway runtimes drive async code
 mod tests {
     use super::*;
     use pa_agent::abort::AbortController;
@@ -1783,7 +1689,7 @@ mod tests {
     ) -> Arc<ExtHost> {
         let script = dir.join("fake-host.sh");
         std::fs::write(&script, body).unwrap();
-        ExtHost::spawn(&HostConfig {
+        let host = ExtHost::spawn(&HostConfig {
             bun: "/bin/sh".into(),
             host_script: script,
             trace: None,
@@ -1792,7 +1698,11 @@ mod tests {
             shared_socket: None,
         })
         .await
-        .unwrap()
+        .unwrap();
+        // Fake host without a `load` response: manually seed capabilities
+        // so capability-gated calls (cancel_tool) still fire in tests.
+        host.seed_capabilities(&["cancel_tool"]);
+        host
     }
 
     /// Answers every request with a `session_stop` outcome of
@@ -1865,9 +1775,9 @@ mod tests {
             custom.payload["content"][0]["text"].as_str(),
             Some("keep going")
         );
-        assert!(custom.payload["display"].as_bool() == Some(false));
+        assert_eq!(custom.payload["display"].as_bool(), Some(false));
         {
-            let st = stop.lock().unwrap();
+            let st = stop.lock();
             assert!(st.hook_active && st.continuations == 1);
         }
         host.shutdown().await.unwrap();
@@ -1888,7 +1798,7 @@ mod tests {
         let messages = session_stop_continuation(&host, &stop, "s1", "/s.jsonl", &turn, &[]).await;
         assert!(messages.is_empty(), "cap reached: no further continuation");
         assert_eq!(
-            *stop.lock().unwrap(),
+            *stop.lock(),
             StopState::default(),
             "cap resets the bookkeeping"
         );

@@ -4,7 +4,7 @@
 //!
 //! Shape (spec §8.1): `π <separator> <label>` where the separator is `>`
 //! idle, `!` attention and a spinner frame while working. Under WSL (stdout
-//! crosses ConPTY at wslhost) and on Windows after a native-title failure the
+//! crosses `ConPTY` at wslhost) and on Windows after a native-title failure the
 //! working separator degrades to static `:`; this port targets WSL panes
 //! (herdr) and therefore defaults to the static separator there.
 //!
@@ -27,7 +27,7 @@ pub const DEFAULT_TERMINAL_TITLE: &str = "π";
 pub const CLEAN_TERMINAL_TITLE: &str = "τ";
 
 /// Tick rate for the working-state spinner (spec §8.2).
-const SPINNER_ADVANCE: Duration = Duration::from_millis(80);
+const SPINNER_ADVANCE: Duration = Duration::from_millis(50);
 
 /// Run state shown in the title separator (TS `setTerminalTitleState`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,7 +67,7 @@ impl TitleSpinner {
         }
     }
 
-    /// Frame at `tick` (80 ms clock, index mod len; style switch resets the
+    /// Frame at `tick` (50 ms clock, index mod len; style switch resets the
     /// counter — callers pass the tick from `TerminalTitle` which resets on
     /// `set_spinner`).
     #[must_use]
@@ -97,14 +97,13 @@ pub fn sanitize_title(raw: &str) -> String {
         .collect()
 }
 
-/// Whether stdout crosses a WSL ConPTY boundary (static `:` separator).
+/// Whether stdout crosses a WSL `ConPTY` boundary (static `:` separator).
 #[must_use]
 pub fn is_wsl() -> bool {
     std::env::var_os("WSL_DISTRO_NAME").is_some()
         || std::env::var_os("WSL_INTEROP").is_some()
         || std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .map(|v| v.to_ascii_lowercase().contains("microsoft"))
-            .unwrap_or(false)
+            .is_ok_and(|v| v.to_ascii_lowercase().contains("microsoft"))
 }
 
 /// Compose a run-state title (TS `buildTerminalTitleWithState`, :800).
@@ -220,7 +219,7 @@ impl TerminalTitle {
     }
 
     /// Recompose and emit for a new run state (TS `setTerminalTitleState`).
-    /// Starts/stops the 80 ms spinner thread as needed.
+    /// Starts/stops the 50 ms spinner thread as needed.
     pub fn set_state(&self, state: TitleState, label: Option<&str>) {
         let sanitized = label.map(sanitize_title).filter(|l| !l.trim().is_empty());
         *self.shared.current.lock() = Some((state, sanitized.clone()));
@@ -373,10 +372,7 @@ mod tests {
             "π > Продолжить"
         );
         assert_eq!(build_terminal_title_with_state("!", None), "π !");
-        assert_eq!(
-            build_terminal_title_with_state("⠋", Some("omt")),
-            "π ⠋ omt"
-        );
+        assert_eq!(build_terminal_title_with_state("⠋", Some("omt")), "π ⠋ omt");
     }
 
     #[test]

@@ -217,8 +217,7 @@ const EXTENSION_LANG: &[(&str, &str)] = &[
 pub fn detect_language_id(file_path: &Path) -> String {
     let base_name = file_path
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().to_lowercase());
     if base_name == "dockerfile"
         || base_name.starts_with("dockerfile.")
         || base_name == "containerfile"
@@ -236,8 +235,7 @@ pub fn detect_language_id(file_path: &Path) -> String {
     }
     let ext = file_path
         .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|e| e.to_string_lossy().to_lowercase());
     if base_name == "cmakelists.txt" || ext == "cmake" {
         return "cmake".to_string();
     }
@@ -342,8 +340,7 @@ pub fn format_diagnostic(diagnostic: &Diagnostic, file_path: &str) -> String {
     let source = diagnostic
         .source
         .as_deref()
-        .map(|s| format!("[{s}] "))
-        .unwrap_or_default();
+        .map_or_default(|s| format!("[{s}] "));
     let code = match &diagnostic.code {
         Some(Value::String(s)) => format!(" ({s})"),
         Some(Value::Number(n)) => format!(" ({n})"),
@@ -417,8 +414,7 @@ pub fn format_symbol_information(symbol: &SymbolInformation, cwd: &Path) -> Stri
     let container = symbol
         .container_name
         .as_deref()
-        .map(|c| format!(" ({c})"))
-        .unwrap_or_default();
+        .map_or_default(|c| format!(" ({c})"));
     format!("{icon} {}{container} @ {location}", symbol.name)
 }
 
@@ -479,9 +475,7 @@ pub fn format_code_action(
 ) -> String {
     let kind = kind.unwrap_or("action");
     let preferred = if is_preferred { " (preferred)" } else { "" };
-    let disabled = disabled_reason
-        .map(|r| format!(" (disabled: {r})"))
-        .unwrap_or_default();
+    let disabled = disabled_reason.map_or_default(|r| format!(" (disabled: {r})"));
     format!("{index}: [{kind}] {title}{preferred}{disabled}")
 }
 
@@ -625,8 +619,7 @@ pub fn format_grouped_diagnostic_messages(messages: &[String]) -> String {
                 let body = by_file
                     .iter()
                     .find(|(f, _)| f == path)
-                    .map(|(_, b)| b.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|(_, b)| b.clone());
                 (depth, file_name(path).to_string(), body)
             }
             TreeEvent::Dir { depth, name } => (depth, format!("{name}/"), Vec::new()),

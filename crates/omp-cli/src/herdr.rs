@@ -16,20 +16,26 @@
 //! never overwrite newer state. Only the latest queued state is sent: while a
 //! report is in flight, older pending states are dropped.
 
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Stable, unique integration id (never `herdr:*` — that prefix is Herdr's own).
 pub const SOURCE: &str = "omp-rs";
-/// The label users see in the sidebar / `herdr agent list`.
-pub const AGENT: &str = "omt";
+/// The agent label users see (Herdr normalises `omt` to `omp` as well).
+pub const AGENT: &str = "omp";
+/// Source for the hub-bound reporter ([`Herdr::for_pane`]): the agent does not run in
+/// the pane, so `omp-rs` cannot claim it (Herdr 0.9.4: state for label `omp` requires
+/// the official integration when reported from `omp-rs`); any other unique source is
+/// accepted and the label still shows as `omp`.
+pub const HUB_SOURCE: &str = "omt";
 
 /// Per-report wall-clock budget. Herdr's socket answers in milliseconds; if
 /// the binary hangs, the child is killed after this and the report is dropped.
-const REPORT_TIMEOUT: Duration = Duration::from_millis(2000);
+const REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -69,8 +75,9 @@ enum Pending {
 pub struct Herdr {
     bin: PathBuf,
     pane: String,
+    source: &'static str,
     seq: AtomicU64,
-    /// Resume argv reported after `--`: `omp-rs --resume <session-file> --model <provider/id>`.
+    /// Resume argv reported after `--`: `omt --resume <session-file> --model <provider/id>`.
     resume: Mutex<Vec<String>>,
     /// Current session file, sent as `--agent-session-path`.
     session_path: Mutex<Option<String>>,
@@ -80,32 +87,42 @@ pub struct Herdr {
     /// only the last queued one of the same kind (so a pending session
     /// identity is never clobbered by a state change, per the docs' "report
     /// it again whenever your agent switches sessions").
-    pending: Mutex<Vec<Pending>>,
+    /// std, not `parking_lot`: paired with `cv`, whose `wait_timeout` needs std's guard.
+    pending: std::sync::Mutex<Vec<Pending>>,
     cv: Condvar,
 }
 
 impl Herdr {
     /// Build a reporter for explicit `bin`/`pane` (unit tests) — no env read.
     pub fn new(bin: PathBuf, pane: String) -> Arc<Self> {
+        Self::with_source(bin, pane, SOURCE)
+    }
+
+    /// Reporter bound to a pane this process does not run in (hub view).
+    fn with_source(bin: PathBuf, pane: String, source: &'static str) -> Arc<Self> {
         let base = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let this = Arc::new(Self {
             bin,
             pane,
+            source,
             seq: AtomicU64::new(base.saturating_mul(1000)),
             resume: Mutex::new(Vec::new()),
             session_path: Mutex::new(None),
             last: Mutex::new((None, None)),
-            pending: Mutex::new(Vec::new()),
+            pending: std::sync::Mutex::new(Vec::new()),
             cv: Condvar::new(),
         });
         let weak = Arc::downgrade(&this);
-        std::thread::Builder::new()
+        // A failed spawn (OS resource exhaustion) leaves reporting disabled
+        // rather than crashing the session.
+        if let Err(error) = std::thread::Builder::new()
             .name("herdr-report".into())
-            .spawn(move || worker(weak))
-            .expect("herdr report thread");
+            .spawn(move || worker(&weak))
+        {
+            eprintln!("herdr report thread unavailable: {error}");
+        }
         this
     }
 
@@ -131,6 +148,17 @@ impl Herdr {
         Some(Self::new(bin, pane))
     }
 
+    /// Reporter for a pane this process does not run in: the web hub binds a
+    /// hub agent to the Herdr view Tau Desktop opened for it. The hub created
+    /// the pane, so it supplies the pane id and the Herdr binary.
+    #[must_use]
+    pub fn for_pane(bin: PathBuf, pane: String) -> Option<Arc<Self>> {
+        if pane.trim().is_empty() {
+            return None;
+        }
+        Some(Self::with_source(bin, pane, HUB_SOURCE))
+    }
+
     /// Point the reporter at a new session: rebuilds the resume command and
     /// queues `pane report-agent-session` so Herdr restores this session in
     /// this pane after a server restart. `model_ref` is `provider/id`.
@@ -140,7 +168,7 @@ impl Herdr {
         model_ref: Option<&str>,
         start_source: &str,
     ) {
-        let mut resume = lock(&self.resume);
+        let mut resume = self.resume.lock();
         *resume = Vec::new();
         if let Some(f) = session_file {
             resume.push("omt".to_string());
@@ -152,7 +180,7 @@ impl Herdr {
             }
         }
         drop(resume);
-        *lock(&self.session_path) = session_file.map(|f| f.display().to_string());
+        *self.session_path.lock() = session_file.map(|f| f.display().to_string());
         self.enqueue(Pending::Session {
             start_source: start_source.to_string(),
             seq: self.next_seq(),
@@ -168,7 +196,7 @@ impl Herdr {
             (!t.is_empty()).then(|| t.chars().take(240).collect())
         });
         {
-            let mut last = lock(&self.last);
+            let mut last = self.last.lock();
             if *last == (Some(state), message.clone()) {
                 return;
             }
@@ -191,7 +219,7 @@ impl Herdr {
     }
 
     fn clear_last(&self) {
-        *lock(&self.last) = (None, None);
+        *self.last.lock() = (None, None);
     }
 
     fn next_seq(&self) -> u64 {
@@ -215,11 +243,11 @@ impl Herdr {
     }
 
     fn session_path(&self) -> Option<String> {
-        lock(&self.session_path).clone()
+        self.session_path.lock().clone()
     }
 
     fn resume_argv(&self) -> Vec<String> {
-        lock(&self.resume).clone()
+        self.resume.lock().clone()
     }
 
     /// Assemble the full argv for one report (unit tests assert on this).
@@ -234,7 +262,7 @@ impl Herdr {
                 argv.push("report-agent".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--state".to_string());
@@ -254,7 +282,7 @@ impl Herdr {
                 argv.push("report-agent-session".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--seq".to_string());
@@ -270,7 +298,7 @@ impl Herdr {
                 argv.push("release-agent".to_string());
                 argv.push(self.pane.clone());
                 argv.push("--source".to_string());
-                argv.push(SOURCE.to_string());
+                argv.push(self.source.to_string());
                 argv.push("--agent".to_string());
                 argv.push(AGENT.to_string());
                 argv.push("--seq".to_string());
@@ -287,20 +315,19 @@ impl Herdr {
 
     /// Run one report with a hard wall-clock budget; every failure is dropped.
     fn run(&self, job: &Pending) {
-        let mut child = match Command::new(&self.bin)
+        let Ok(mut child) = Command::new(&self.bin)
             .args(self.argv(job))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => return,
+        else {
+            return;
         };
         let deadline = std::time::Instant::now() + REPORT_TIMEOUT;
         loop {
             match child.try_wait() {
-                Ok(Some(_)) => return,
+                Ok(Some(_)) | Err(_) => return,
                 Ok(None) => {
                     if std::time::Instant::now() >= deadline {
                         let _ = child.kill();
@@ -309,25 +336,24 @@ impl Herdr {
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                Err(_) => return,
             }
         }
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Single delivery thread: drains the whole queue, then waits again. While a
 /// delivery is in flight, `enqueue` coalesces same-kind reports, so at most a
 /// few stale states wait — older duplicates are dropped per the docs.
-fn worker(weak: std::sync::Weak<Herdr>) {
+fn worker(weak: &std::sync::Weak<Herdr>) {
     loop {
         let jobs = {
-            let this = match weak.upgrade() {
-                Some(t) => t,
-                None => return, // reporter dropped: nothing left to send
+            // reporter dropped: nothing left to send
+            let Some(this) = weak.upgrade() else {
+                return;
             };
             let mut q = lock(&this.pending);
             loop {
@@ -357,15 +383,14 @@ static GLOBAL: std::sync::LazyLock<Option<Arc<Herdr>>> = std::sync::LazyLock::ne
 /// integration). Any failure (spawn, timeout, parse) returns false so the
 /// reporter keeps its previous behaviour outside that one known-conflict case.
 fn pane_foreground_is_ts_omp(bin: &Path, pane: &str) -> bool {
-    let mut child = match Command::new(bin)
+    let Ok(mut child) = Command::new(bin)
         .args(["pane", "process-info", "--pane", pane])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
+    else {
+        return false;
     };
     let deadline = std::time::Instant::now() + Duration::from_millis(1500);
     loop {
@@ -437,8 +462,7 @@ mod tests {
 
     fn read_log(dir: &Path) -> Vec<String> {
         std::fs::read_to_string(dir.join("herdr-stub.log"))
-            .map(|s| s.lines().map(str::to_string).collect())
-            .unwrap_or_default()
+            .map_or_default(|s| s.lines().map(str::to_string).collect())
     }
 
     /// Poll the stub log until `pred` holds (or the deadline), then return
@@ -470,7 +494,7 @@ mod tests {
 
     #[test]
     fn disabled_outside_herdr_env() {
-        let _g = lock(&ENV_LOCK);
+        let _g = ENV_LOCK.lock();
         let dir = tmp("disabled");
         for (k, v) in [
             ("HERDR_ENV", None),
@@ -493,7 +517,7 @@ mod tests {
 
     #[test]
     fn enabled_inside_herdr_env() {
-        let _g = lock(&ENV_LOCK);
+        let _g = ENV_LOCK.lock();
         let dir = tmp("enabled");
         let bin = stub_bin(&dir);
         std::env::set_var("HERDR_ENV", "1");
@@ -574,6 +598,10 @@ mod tests {
         assert!(lines
             .windows(2)
             .any(|w| w == ["--agent-session-path", "/tmp/sess/abc.jsonl"]));
+        // In-pane reporter: its integration id is `omp-rs` and the label users
+        // see is `omp` (the hub-bound reporter differs, see `hub_bound_reporter_uses_hub_source`).
+        assert!(lines.windows(2).any(|w| w == ["--source", SOURCE]));
+        assert!(lines.windows(2).any(|w| w == ["--agent", "omp"]));
         // seq strictly increases across reports
         let seqs: Vec<u64> = lines
             .iter()
@@ -671,6 +699,33 @@ mod tests {
             l.iter().any(|l| l == "--seq") && l.iter().any(|l| l == "pane-11")
         });
         assert!(lines.iter().any(|l| l == "--seq"));
+    }
+
+    /// Herdr 0.9.4 refuses to give label `omp` to a pane for reports from source
+    /// `omp-rs`: only the official integration may set that label from there. The
+    /// hub-bound reporter does not run in its pane, so it uses [`HUB_SOURCE`]; the
+    /// in-pane reporter keeps [`SOURCE`] (its authority is already anchored).
+    #[test]
+    fn hub_bound_reporter_uses_hub_source() {
+        let dir = tmp("hub-source");
+        let bin = stub_bin(&dir);
+        let hub = Herdr::for_pane(bin.clone(), "pane-42".into()).expect("valid pane id");
+        assert!(
+            Herdr::for_pane(bin, "  ".into()).is_none(),
+            "blank pane id rejected"
+        );
+        let argv = argv_for_test(&hub, State::Idle);
+        let at = argv.windows(2).position(|w| w[0] == "--source").unwrap();
+        assert_eq!(argv[at + 1], HUB_SOURCE);
+        assert_ne!(
+            HUB_SOURCE, SOURCE,
+            "hub source must differ from the in-pane one"
+        );
+        let in_pane = Herdr::new(stub_bin(&dir), "pane-43".into());
+        let argv = argv_for_test(&in_pane, State::Idle);
+        let at = argv.windows(2).position(|w| w[0] == "--source").unwrap();
+        assert_eq!(argv[at + 1], SOURCE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -43,6 +43,36 @@ window.OMP = window.OMP || {};
     return data;
   };
 
+  // Herdr sync: every agent the UI starts, new or resumed, asks the hub for a
+  // Herdr pane, unless the user turned this off (Settings › Herdr). Desktop
+  // always gets the pane: it has one RPC agent for the chat and its Herdr
+  // terminal view.
+  const HERDR_SYNC_PREF = "omp-herdr-sync";
+  OMP.herdrSync = () => localStorage.getItem(HERDR_SYNC_PREF) !== "off";
+  OMP.setHerdrSync = (on) => localStorage.setItem(HERDR_SYNC_PREF, on ? "on" : "off");
+
+  /** `POST /api/agents`. A hub that cannot open a pane for this client (the
+   *  pane needs a local request) still starts the session: only the pane is
+   *  dropped. Any other failure is the session's own and propagates. */
+  OMP.startAgent = async function (body = {}) {
+    if (!(OMP.desktop?.available === true || OMP.herdrSync())) {
+      return OMP.api("/api/agents", { method: "POST", body });
+    }
+    try {
+      return await OMP.api("/api/agents", { method: "POST", body: { ...body, openHerdr: true } });
+    } catch (e) {
+      if (!/herdr/i.test(String(e?.message))) throw e;
+      OMP.toast("Herdr pane needs a local connection; the session runs without one (Settings › Herdr)", "info", 6500);
+      return OMP.api("/api/agents", { method: "POST", body });
+    }
+  };
+
+  OMP.createSession = async function (body = {}) {
+    const agent = await OMP.startAgent(body);
+    if (agent.herdrError) OMP.toast("Herdr: " + agent.herdrError + " (Settings › Herdr)", "warning", 6500);
+    return agent;
+  };
+
   OMP.fmtTokens = (n) => {
     n = Number(n) || 0;
     if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
@@ -57,6 +87,8 @@ window.OMP = window.OMP || {};
     if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + "s";
     return Math.floor(s / 60) + "m" + String(Math.round(s % 60)).padStart(2, "0") + "s";
   };
+  // Last completed response stats, shared transcript -> statusbar.
+  OMP.perf = { last: null };
   OMP.timeAgo = (ms) => {
     if (!ms) return "";
     const d = (Date.now() - ms) / 1000;
@@ -101,6 +133,10 @@ window.OMP = window.OMP || {};
   };
   OMP.contentImages = (content) =>
     Array.isArray(content) ? content.filter((b) => b && b.type === "image" && b.data) : [];
+
+  /** One websocket payload carries either a single RPC frame or an ordered batch. */
+  OMP.framesFrom = (payload) => payload && payload.type === "web_batch" && Array.isArray(payload.frames)
+    ? payload.frames : [payload];
 
   /** Run `fn` at most once per animation frame. */
   OMP.rafThrottle = (fn) => {

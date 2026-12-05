@@ -7,6 +7,7 @@
   const S = () => app.S;
 
   const shortPath = (p) => OMP.shortPath(p, S().info.home);
+  const fmtMS = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
   const basename = (p) => String(p || "").replace(/\/+$/, "").split("/").pop() || p;
 
   function navigate(id) {
@@ -14,7 +15,35 @@
     if (location.hash === target) route();
     else location.hash = target;
   }
+  function navigateHerdr(id) {
+    const target = "#/herdr/" + encodeURIComponent(id);
+    if (location.hash === target) route();
+    else location.hash = target;
+  }
+  let lastChat = "#/";
+  function toggleScreen(screen) {
+    location.hash = S().view === screen ? lastChat : `#${screen}`;
+  }
+  const toggleMaps = () => toggleScreen("maps");
+  const toggleFleet = () => toggleScreen("fleet");
   function route() {
+    closeComposerPicker?.();
+    if (/^#maps(\/|$)/.test(location.hash)) { app.setView("maps"); return; }
+    if (location.hash === "#fleet") {
+      const entering = S().view !== "fleet";
+      app.setView("fleet"); renderSidebar(S());
+      if (entering) $("#fleet-title").focus();
+      return;
+    }
+    lastChat = location.hash || "#/";
+    if (S().view !== "chat") app.setView("chat");
+    const herdr = /^#\/herdr\/([^/]+)$/.exec(location.hash);
+    if (herdr) {
+      let pane;
+      try { pane = decodeURIComponent(herdr[1]); } catch { navigate(null); return; }
+      app.openHerdr(pane);
+      return;
+    }
     const m = location.hash.match(/^#\/a\/([\w-]+)/);
     const id = m ? m[1] : null;
     if (id === S().agentId && S().ws) return;
@@ -23,35 +52,147 @@
 
   // ── rendering ──────────────────────────────────────────────────────────────
   function renderHeader(s) {
-    const st = s.state || {};
     const info = s.agents.find((a) => a.id === s.agentId) || s.agentInfo || {};
-    const title = st.sessionName || info.sessionName || (s.agentId ? "New session" : "omt");
+    const peer = s.herdrPane && s.herdr?.agents.find((a) => a.paneId === s.herdrPane);
+    const herdrModel = s.herdrModel || peer?.model;
+    const st = s.herdrPane ? {
+      model: herdrModel ? { provider: "", id: herdrModel } : null,
+      thinkingLevel: s.herdrThinkingLevel,
+      ultra: s.herdrUltra,
+    } : s.state || {};
+    const title = s.herdrPane ? (peer?.title || peer?.address || s.herdrPane) :
+      st.sessionName || info.sessionName || (s.agentId ? "New session" : "omt");
     $("#session-title").textContent = title;
-    document.title = s.agentId ? `${title} — omt` : "omt";
-    $("#session-cwd").textContent = info.cwd ? shortPath(info.cwd) : "";
-    const model = st.model ? `${st.model.provider}/${st.model.id}` : "model";
-    $("#model-btn").textContent = model;
-    $("#model-btn").disabled = !s.agentId;
-    const tb = $("#thinking-btn");
-    if (st.ultra) {
-      tb.replaceChildren(el("span", { text: "τ " }), el("span.ultra-text", { text: st.ultra, dataset: { mode: st.ultra } }));
+    document.title = s.agentId || s.herdrPane ? `${title} — omt` : "omt";
+    $("#session-title").title = s.herdrPane ? "Herdr session" : "Rename session";
+    $("#session-cwd").textContent = s.herdrPane ? [peer?.workspace, peer?.cwd].filter(Boolean).join(" · ") : info.cwd ? shortPath(info.cwd) : "";
+    const modelBtn = $("#composer-model");
+    modelBtn.querySelector(".model-label").textContent = modelName(st.model?.id) || "Model";
+    // Provider logo before the model name (same monochrome marks as the sidebar).
+    const logo = modelBtn.querySelector(".model-logo");
+    const brand = st.model ? OMP.sidebar.agentBrand([st.model.provider, st.model.id].filter(Boolean).join("/")) : null;
+    if (brand) {
+      const prepared = OMP.sidebar.prepareBrandSvg(brand.key,
+        '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">' + brand.paths + "</svg>");
+      logo.dataset.brand = brand.key;
+      logo.setAttribute("role", "img");
+      logo.setAttribute("aria-label", brand.label);
+      logo.removeAttribute("aria-hidden");
+      logo.innerHTML = prepared.html;
     } else {
-      tb.textContent = "◇ " + (st.thinkingLevel || "thinking");
+      logo.innerHTML = "";
+      logo.removeAttribute("data-brand");
+      logo.removeAttribute("role");
+      logo.removeAttribute("aria-label");
+      logo.setAttribute("aria-hidden", "true");
     }
-    tb.classList.toggle("ultra", !!st.ultra);
-    $("#thinking-btn").disabled = !s.agentId;
-    $("#thinking-btn").hidden = !!(st.model && !st.model.reasoning && !st.ultra);
+    const effort = st.ultra || st.thinkingLevel;
+    modelBtn.title = st.model ? `${[st.model.provider, st.model.id].filter(Boolean).join("/")}${effort ? ` · ${effort}` : ""} — Model and effort` : "Model and effort";
+    modelBtn.disabled = !(s.agentId || s.herdrPane);
   }
 
-  function renderStatus(s) {
+  // Tau in the status bar: one persistent sprite, re-framed only when the
+  // agent's state changes (re-inserting it would restart its animation).
+  const liveHost = el("span.tau-live");
+  const runOut0 = new Map(); // per-agent stats.tokens.output snapshots at run start
+  let live = null;
+  const usageDetails = el("details.usage-details", null, el("summary", {text:"Usage"}), el("div.usage-metrics"));
+
+  // These nodes stay mounted while the rest of the strip is refreshed.
+  const activity = el("span.live-activity", {"aria-hidden": "true"}, el("i"), el("i"), el("i"));
+  const count = el("span.live-tokens");
+  const countFmt = new Intl.NumberFormat();
+  let countScope, lastCount, countFlash;
+
+  function paintCount(scope, output, text, title) {
+    if (scope !== countScope) { countFlash?.cancel(); lastCount = undefined; countScope = scope; }
+    count.hidden = output == null;
+    if (output == null) return;
+    if (count.textContent !== text) count.textContent = text;
+    count.title = title;
+    if (lastCount != null && lastCount !== output && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      countFlash?.cancel();
+      countFlash = count.animate([{ backgroundColor: "var(--accent-muted)", transform: "translateY(-1px)" },
+        { backgroundColor: "transparent", transform: "none" }], { duration: 340, easing: "ease-out" });
+    }
+    lastCount = output;
+  }
+  const phaseLabels = { waiting: "Ожидание", thinking: "Обдумывание", toolcall: "Подготовка вызова", tool: "Инструменты", text: "Ответ" };
+  let traceRun = null;
+  let traceSteps = [];
+  const traceTitle = el("span.run-trace-label");
+  const traceList = el("ol.run-trace-list", { tabindex: 0, "aria-label": "Этапы запроса" });
+
+  function renderRunTrace(run) {
+    const host = $("#run-trace");
+    host.hidden = !run?.steps.length;
+    if (run !== traceRun) {
+      traceRun = run;
+      traceSteps = [];
+      traceList.replaceChildren();
+      traceTitle.textContent = run?.partial ? "С подключения" : "Этапы запроса";
+      host.replaceChildren(traceTitle, traceList);
+    }
+    if (host.hidden) return;
+    const follow = traceList.scrollWidth - traceList.clientWidth - traceList.scrollLeft < 24;
+    const now = performance.now();
+    const changed = traceSteps.length !== run.steps.length;
+    for (let i = Math.max(0, traceSteps.length - 1); i < run.steps.length; ++i) {
+      const step = run.steps[i];
+      if (!traceSteps[i]) {
+        const time = el("time.run-trace-time");
+        const row = el("li.run-trace-step", { dataset: { phase: step.phase } }, el("span", {text: phaseLabels[step.phase]}), time);
+        traceList.append(row);
+        traceSteps.push({ row, time });
+      }
+      const { row, time } = traceSteps[i];
+      const active = step.end == null;
+      if (active) row.setAttribute("aria-current", "step");
+      else row.removeAttribute("aria-current");
+      const ms = Math.max(0, (step.end ?? now) - step.start);
+      const text = ms < 100 ? (ms < 10 ? "<10 мс" : Math.round(ms) + " мс") : OMP.fmtDuration(Math.round(ms));
+      if (time.textContent !== text) time.textContent = text;
+      if (!active && !time.hasAttribute("datetime")) time.setAttribute("datetime", "PT" + (ms / 1000).toFixed(3) + "S");
+    }
+    if (follow && changed) traceList.scrollLeft = traceList.scrollWidth;
+  }
+  function renderStatus(s, usage) {
+    renderRunTrace(s.agentId && !s.herdrPane ? s.runTimeline ?? null : null);
     const bar = $("#statusbar");
+    if (s.herdrPane) {
+      const t = s.herdrTokens;
+      const peer = s.herdr?.agents.find((a) => a.paneId === s.herdrPane);
+      activity.hidden = peer?.status !== "working";
+      activity.dataset.phase = "waiting";
+      paintCount(s.herdrPane, t?.reported ? t.output : 0, t?.reported
+        ? "Токены ↑" + countFmt.format(t.input + t.cacheRead + t.cacheWrite) + " ↓" + countFmt.format(t.output) : "Токены —",
+      "Точный расход из журнала Herdr; обновляется после записи ответа модели");
+      if (bar.firstChild !== activity) bar.replaceChildren(activity, count);
+      return;
+    }
     if (!s.agentId) { bar.replaceChildren(); return; }
+    if (!live) live = OMP.mascot.mount(liveHost, { size: 22 });
+    const mood = OMP.mascot.stateOf(s);
+    live.set(mood);
     const parts = [];
     const st = s.state || {};
     const stats = s.stats || {};
-    if (s.dead) parts.push(el("span.warn", { text: "● stopped" }));
-    else if (s.streaming) parts.push(el("span.busy", { text: `● working ${OMP.fmtDuration(Date.now() - s.runStart)}` }));
-    else parts.push(el("span", { text: "● ready" }));
+    if (s.streaming && !runOut0.has(s.agentId)) runOut0.set(s.agentId, stats.tokens?.output ?? 0);
+    if (!s.streaming && runOut0.has(s.agentId)) {
+      const durMs = s.runStart ? Date.now() - s.runStart : null;
+      const out = Math.max(0, (stats.tokens?.output || 0) - runOut0.get(s.agentId));
+      if (durMs > 0) OMP.perf.last = { ...(OMP.perf.last || {}), durMs, tps: out / (durMs / 1000), endedAt: Date.now() };
+      runOut0.delete(s.agentId);
+    }
+    if (s.dead) parts.push(el("span.warn", { text: "stopped" }));
+    else if (mood === "wave") parts.push(el("span.busy", { text: "waiting for you" }));
+    const phase = mood === "work" ? "tool" : (s.streamPhase || "waiting");
+    activity.hidden = !s.streaming || !!s.dead || mood === "wave";
+    if (!activity.hidden) activity.dataset.phase = phase;
+    if (!parts.length) parts.push(s.streaming
+      ? el("span.busy", { text: ({ tool: "Инструменты", toolcall: "Вызов инструмента", text: "Ответ", thinking: "Думаю", waiting: "Жду модель" })[phase] + " · " + OMP.fmtDuration(Date.now() - s.runStart) })
+      : el("span", { text: "ready" }));
+    const core = parts.length;
     const cu = stats.contextUsage;
     if (cu && cu.contextWindow) {
       const pct = Math.min(100, cu.percent != null ? cu.percent : (100 * cu.tokens) / cu.contextWindow);
@@ -62,12 +203,35 @@
     }
     const t = stats.tokens;
     if (t && t.total) parts.push(el("span", { text: `↑${OMP.fmtTokens(t.input + (t.cacheRead || 0) + (t.cacheWrite || 0))} ↓${OMP.fmtTokens(t.output)}`, title: `input ${t.input} · output ${t.output} · cache read ${t.cacheRead} · cache write ${t.cacheWrite}` }));
-    if (stats.cost) parts.push(el("span", { text: OMP.fmtCost(stats.cost) }));
+    const metrics = parts.splice(core);
+    paintCount(s.runUsage ?? s.agentId, usage?.output,
+      (usage?.estimated ? "≈" : "") + countFmt.format(usage?.output ?? 0) + " ток. ↓",
+      usage?.estimated ? "Оценка выходных токенов за запрос; сверяется с данными провайдера" : "Выходные токены за запрос по данным провайдера");
+    if (t && (t.cacheRead || t.cacheWrite)) metrics.push(el("span", { text: "cache " + OMP.fmtTokens((t.cacheRead || 0) + (t.cacheWrite || 0)), title: "cache read " + (t.cacheRead || 0) + " · cache write " + (t.cacheWrite || 0) }));
+    if (s.streaming && s.runStart) {
+      const out = usage?.output ?? 0;
+      const sec = (Date.now() - s.runStart) / 1000;
+      if (sec >= 2 && out > 0) parts.push(el("span.busy", { text: (usage?.estimated ? "≈" : "") + (out / sec).toFixed(1) + " t/s", title: "output tokens per second (live)" }));
+    }
+    const L = !s.streaming ? OMP.perf.last : null;
+    if (L) {
+      const segs = [];
+      if (L.durMs != null) segs.push(fmtMS(L.durMs));
+      if (L.tps) segs.push(L.tps.toFixed(1) + " t/s");
+      if (L.endedAt) segs.push(new Date(L.endedAt).toTimeString().slice(0, 5));
+      if (segs.length) parts.push(el("span", { text: segs.join(" · "), title: "last response: duration · speed · finished at" }));
+    }
+    if (stats.cost) metrics.push(el("span", { text: OMP.fmtCost(stats.cost) }));
     const q = (st.queuedMessageCount || 0);
     if (q) parts.push(el("span.warn", { text: `${q} queued` }));
     for (const [k, v] of s.status) parts.push(el("span", { text: v, title: k }));
     if (st.sessionId) parts.push(el("span.faint", { text: st.sessionId.slice(0, 8), title: st.sessionFile || st.sessionId }));
-    bar.replaceChildren(...parts.flatMap((p, i) => (i ? [el("span.sep", { text: "│" }), p] : [p])));
+    usageDetails.hidden = !metrics.length;
+    usageDetails.lastElementChild.replaceChildren(...metrics);
+    const strip = el("span.status-strip", null, ...parts);
+    const previous = bar.querySelector(".status-strip");
+    if (previous) previous.replaceWith(strip);
+    else bar.replaceChildren(liveHost, activity, strip, count, usageDetails);
   }
 
   function renderQueue(s) {
@@ -80,72 +244,431 @@
     band.replaceChildren(...items.map(([k, m]) => el("div.q", { text: `${k}: ${typeof m === "string" ? m : OMP.contentText(m.content) || JSON.stringify(m)}` })));
   }
 
-  const TODO_ICON = { completed: "✓", in_progress: "▸", inProgress: "▸", pending: "○", blocked: "⊘", abandoned: "✗" };
-  function todoWidget(s) {
-    const phases = (s.state && Array.isArray(s.state.todoPhases)) ? s.state.todoPhases : [];
-    const tasks = phases.flatMap((p) => (p.tasks || []).map((t) => ({ ...t, phase: p.name })));
-    if (!tasks.length) return null;
-    const done = tasks.filter((t) => t.status === "completed" || t.status === "abandoned").length;
-    if (done === tasks.length) return null;
-    const lines = [];
-    for (const p of phases) {
-      if (!(p.tasks || []).length) continue;
-      if (phases.length > 1) lines.push(p.name);
-      for (const t of p.tasks) lines.push(`${phases.length > 1 ? "  " : ""}${TODO_ICON[t.status] || "○"} ${t.content}${t.blocker ? "  (blocked: " + t.blocker + ")" : ""}`);
-    }
-    return el("details.todo-hud", { open: true }, el("summary", { text: `Todos ${done}/${tasks.length}` }), el("div", { text: lines.join("\n") }));
-  }
-
   function renderWidgets(s) {
     const above = [], below = [];
-    const todo = todoWidget(s);
-    if (todo) above.push(todo);
     for (const w of s.widgets.values()) (w.below ? below : above).push(el("div", { text: w.lines.join("\n") }));
     $("#widgets-above").replaceChildren(...above);
     $("#widgets-below").replaceChildren(...below);
+    if (OMP.agentPanel) { OMP.agentPanel.renderLeft($("#agent-dock")); OMP.agentPanel.renderRight($("#subagents-dock")); }
   }
 
   function renderSidebar(s) {
-    const agents = $("#agent-list");
-    agents.replaceChildren(...(s.agents.length ? s.agents.map((a) => {
-      const title = a.sessionName || basename(a.cwd);
-      const dot = el("span.dot" + (a.streaming ? ".busy" : ".live"));
-      return el("button.item" + (a.id === s.agentId ? ".active" : ""), { onclick: () => navigate(a.id), title: a.cwd },
-        el("div.row", null, el("span.name", null, dot, " ", title),
-          el("span.x", { text: "✕", title: "Stop agent", onclick: (e) => { e.stopPropagation(); stopAgent(s, a.id); } })),
-        el("div.sub", { text: `${shortPath(a.cwd)}${a.model ? " · " + a.model : ""}` }));
-    }) : [el("div.muted.small", { text: "No running agents" })]));
-
     $("#project-path").textContent = shortPath(s.project);
     $("#project-path").title = s.project;
+
+    const pinned = OMP.sidebar.readPinned();
+    const archived = OMP.sidebar.readArchived();
     const q = $("#session-filter").value.trim().toLowerCase();
     const current = s.agents.find((a) => a.id === s.agentId);
-    const openFiles = new Set(s.agents.map((a) => a.sessionFile).filter(Boolean));
-    const rows = s.sessions.filter((r) => !q || `${r.title || ""} ${r.preview || ""} ${r.id}`.toLowerCase().includes(q));
-    $("#session-list").replaceChildren(...(rows.length ? rows.slice(0, 300).map((r) => {
-      const active = current && current.sessionFile === r.path;
-      return el("button.item" + (active ? ".active" : ""), { onclick: () => openSession(s, r), title: r.path },
-        el("div.row", null, el("span.name", { text: r.title || r.preview || r.id }),
-          openFiles.has(r.path) ? el("span.dot.live", { title: "open" }) : r.store === "omp" ? el("span.badge", { text: "ts" }) : null),
-        el("div.sub", { text: `${OMP.timeAgo(r.modifiedMs)}${r.title && r.preview ? " · " + r.preview : ""}` }));
-    }) : [el("div.muted.small", { text: s.project ? "No sessions in this folder" : "" })]));
+    // The hub removes exited processes. Keep the selected one visible with
+    // its last known details until the user navigates away.
+    const agents = s.dead && s.agentId ? [
+      ...s.agents.filter((a) => a.id !== s.agentId),
+      { ...s.agentInfo, ...current, id: s.agentId, alive: false },
+    ] : s.agents;
+    const anyOpen = new Set(agents.map((a) => a.sessionFile).filter(Boolean));
+    // A stopped agent outside the current session falls back to its file,
+    // so finished sessions remain reachable without crowding the live list.
+    const visibleOpen = new Set(agents.filter((a) => a.alive !== false || a.id === s.agentId).map((a) => a.sessionFile).filter(Boolean));
+    // Stored titles by file: resumed agents often have no sessionName, and
+    // their cwd fallback (e.g. tmp from desktop spawns) makes fleet rows
+    // read as identical duplicates. Prefer the stored session title.
+    const storedTitle = new Map(s.sessions.map((r) => [r.path, r.title || r.preview || ""]).filter(([, t]) => t));
+
+    // Explorer buckets: the live fleet on top, then pinned, then the stored
+    // history (date or project groups), then soft-hidden archived rows.
+    const herdr = s.herdr?.agents || [];
+    const localPaths = new Set(agents.filter((a) => a.alive !== false).map((a) => a.sessionFile).filter(Boolean));
+    const herdrPaths = new Map(herdr.filter((a) => a.sessionFile).map((a) => [a.sessionFile, a]));
+    const herdrAttachments = new Map(herdr.filter((a) => a.hubAgentId).map((a) => [a.hubAgentId, a]));
+    const localIds = new Set(agents.filter((a) => a.alive !== false).map((a) => a.id));
+    const allAgents = [], histRows = [], archivedRows = [];
+
+    // Connected agents live above the stored sessions, including idle ones.
+    // Keep a selected stopped agent here until the user leaves it.
+    for (const a of agents) {
+      const key = "a:" + a.id;
+      if (archived.has(key)) continue;
+      if (a.alive === false && a.id !== s.agentId && !q) continue;
+      const title = a.sessionName || storedTitle.get(a.sessionFile) || basename(a.cwd);
+      // Worktree agents run in a fresh git worktree; the slug after the
+      // last `-wt-` names the `omt/<slug>` branch to merge back.
+      const wtSlug = a.worktree ? String(a.worktree).split("/").pop().replace(/^.*-wt-/, "") : null;
+      const sub = wtSlug
+        ? `${shortPath(a.worktree)} · merge: /wt merge ${wtSlug}${a.model ? " · " + a.model : ""}`
+        : `${shortPath(a.cwd)}${a.model ? " · " + a.model : ""}`;
+      const peer = herdrAttachments.get(a.id) || herdrPaths.get(a.sessionFile);
+      const row = {
+        key, kind: "agent", id: a.id, path: a.sessionFile || null, cwd: a.cwd,
+        title, sub, workspace: basename(a.worktree || a.cwd) || "Workspace", model: a.model, ms: a.startedMs || 0,
+        name: a.sessionName || storedTitle.get(a.sessionFile) || null,
+        active: a.id === s.agentId, pinned: pinned.has(key),
+        brand: OMP.sidebar.agentBrand(a.model), address: peer?.address, group: peer?.workspace,
+        status: OMP.sidebar.agentStatus(a), waitingSinceMs: a.awaitingTasksSinceMs,
+      };
+      allAgents.push(row);
+    }
+
+    for (const peer of herdr) {
+      if (localIds.has(peer.hubAgentId) || localPaths.has(peer.sessionFile)) continue;
+      const { address, cwd, model, paneId, workspace, title } = peer;
+      const sub = [workspace, paneId, model, cwd].filter(Boolean).join(" · ");
+      allAgents.push({ key: `herdr:${paneId}`, id: paneId, kind: "herdr", title: title || paneId, sub,
+        group: workspace, workspace, cwd, model, address, active: paneId === s.herdrPane, ms: peer.stateChangeSeq || 0,
+        brand: OMP.sidebar.agentBrand(model), status: OMP.sidebar.herdrStatus(peer.status) });
+    }
+
+    // Default view: all live agents + five recent stored sessions, with a
+    // "show all" expander for the rest. Search deliberately scans the
+    // complete stored history; pinned/current sessions stay reachable even
+    // when they are older than the recent slice.
+    const openSet = q ? anyOpen : visibleOpen;
+    const stored = s.sessions.filter((r) => !openSet.has(r.path))
+      .sort((a, b) => (b.modifiedMs || 0) - (a.modifiedMs || 0));
+    const showAll = !q && !!s.sessionsShowAll;
+    const visibleStored = q ? stored : stored.filter((r, i) => showAll || i < 5 || pinned.has("s:" + r.path) || (current && current.sessionFile === r.path));
+    const hiddenStored = q ? 0 : stored.length - visibleStored.length;
+    // With several projects loaded, flat rows carry their project so the
+    // date-grouped list still tells sessions apart.
+    const multiCwd = new Set(s.sessions.map((r) => r.cwd).filter(Boolean)).size > 1;
+    const byProject = s.groupByProject && multiCwd;
+    // Stored sessions (skipped when a rendered agent already has the file open).
+    for (const r of visibleStored) {
+      if (openSet.has(r.path)) continue;
+      const key = "s:" + r.path;
+      const title = r.title || r.preview || r.id;
+      const preview = r.preview ? (r.title ? " · " + r.preview : r.preview) : "";
+      const proj = !byProject && multiCwd && r.cwd && r.cwd !== s.project ? shortPath(r.cwd) + " · " : "";
+      const sub = `${proj}${OMP.timeAgo(r.modifiedMs)}${preview}`;
+      if (q && !`${title} ${r.preview || ""} ${r.id} ${r.cwd || ""}`.toLowerCase().includes(q)) continue;
+      const row = {
+        key, kind: "session", id: null, path: r.path, cwd: r.cwd || s.project,
+        title, sub, ms: r.modifiedMs || 0,
+        active: current && current.sessionFile === r.path, pinned: pinned.has(key),
+        status: r.store === "omp" ? "ts" : null,
+      };
+      (archived.has(key) ? archivedRows : histRows).push(row);
+    }
+    for (const list of [histRows, archivedRows]) list.sort((a, b) => b.ms - a.ms);
+    allAgents.sort((a, b) => OMP.sidebar.compareAgents(a, b, "priority"));
+    const roster = q ? allAgents.filter((row) => `${row.address || ""} ${row.address ? "@" + row.address.replace(/^@/, "") : ""} ${row.title} ${row.sub} ${row.id}`.toLowerCase().includes(q)) : allAgents;
+    if (s.view === "fleet") renderFleet(s, allAgents);
+
+    // History grouping: per project when the explorer spans projects and the
+    // user opted in, Kimi date buckets otherwise.
+    const pinnedRows = histRows.filter((r) => r.pinned);
+    const unpinned = histRows.filter((r) => !r.pinned);
+    const groups = new Map();
+    for (const row of unpinned) {
+      const g = byProject ? (row.cwd || s.project) : OMP.sidebar.dateGroup(row.ms);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(row);
+    }
+    const order = byProject ? [...groups.keys()] : OMP.sidebar.GROUP_ORDER.filter((g) => groups.has(g));
+
+    const frag = [];
+    if (roster.length) {
+      const filter = s.fleetFilter || "all";
+      frag.push(el("div.fleet-heading", {text: "Agents"}),
+        el("div.fleet-filters", {role:"group", "aria-label":"Filter agents by state"},
+          ...[["all", "All"], ...fleetStates].map(([key, label]) => el("button.fleet-filter", {
+            type:"button", text:label, "aria-pressed":String(filter === key), dataset:{fleetFocus:`filter:${key}`},
+            onclick: () => { s.fleetFilter = key; renderSidebar(s); },
+          }))));
+      for (const [key, label] of fleetStates) {
+        const rows = roster.filter((row) => fleetState(row.status) === key);
+        if (!rows.length || (filter !== "all" && filter !== key)) continue;
+        frag.push(groupHead(label, rows.length), ...rows.map((row) => agentRowNode(s, row)));
+      }
+      if (filter !== "all" && !roster.some((row) => fleetState(row.status) === filter)) {
+        frag.push(el("p.sess-empty.muted.small", {text:"No agents in this state"}));
+      }
+    }
+    if (pinnedRows.length) {
+      frag.push(groupHead("Pinned", pinnedRows.length));
+      frag.push(...pinnedRows.slice(0, 300).map((r) => rowNode(s, r)));
+    }
+    let shown = pinnedRows.length;
+    for (const g of order) {
+      const list = groups.get(g);
+      if (!list || !list.length) continue;
+      frag.push(groupHead(byProject ? shortPath(g) : OMP.sidebar.GROUP_LABELS[g], list.length));
+      const take = list.slice(0, Math.max(0, 300 - shown));
+      frag.push(...take.map((r) => rowNode(s, r)));
+      shown += take.length;
+    }
+    if (!q && (hiddenStored > 0 || (showAll && stored.length > 5))) {
+      frag.push(el("button.sess-more", {
+        text: showAll ? "Show recent only" : `Show all ${stored.length} sessions`,
+        title: showAll ? null : `${hiddenStored} older sessions are hidden`,
+        onclick: () => { s.sessionsShowAll = !showAll; renderSidebar(s); },
+      }));
+    }
+    // Archived: collapsible group at the bottom; search always expands it so
+    // a soft-hidden session stays findable.
+    if (archivedRows.length) {
+      const open = s.archivedOpen || !!q;
+      frag.push(el("button.group-head.arch-head", {
+        title: open ? "Hide archived sessions" : "Show archived sessions",
+        onclick: () => {
+          s.archivedOpen = !open;
+          try { localStorage.setItem("omp-archived-open", String(s.archivedOpen)); } catch { /* storage unavailable */ }
+          renderSidebar(s);
+        },
+      }, el("span", { text: "Archived" }), el("span.count", { text: `${open ? "−" : "+"} ${archivedRows.length}` })));
+      if (open) frag.push(...archivedRows.map((r) => rowNode(s, r)));
+    }
+    if (!frag.length) {
+      frag.push(el("div.sess-empty.muted.small", { text: s.project ? "No matching sessions" : "No sessions yet" }));
+    }
+    const groupBtn = $("#group-toggle");
+    groupBtn.hidden = !multiCwd;
+    groupBtn.textContent = byProject ? "by project" : "by date";
+    groupBtn.title = byProject ? "Grouped by project — switch to date groups" : "Grouped by date — switch to project groups";
+    const list = $("#session-list");
+    const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.fleetFocus : null;
+    list.replaceChildren(...frag);
+    if (focusKey) [...list.querySelectorAll("[data-fleet-focus]")].find((button) => button.dataset.fleetFocus === focusKey)?.focus({ preventScroll: true });
+    if (OMP.agentPanel) { OMP.agentPanel.renderLeft($("#agent-dock")); OMP.agentPanel.renderRight($("#subagents-dock")); }
+  }
+
+  const PIN_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8l-1 8 3 3H6l3-3z"/><line x1="12" y1="18" x2="12" y2="21"/></svg>';
+  const NEWWIN_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+  const FORK_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>';
+  const ARCHIVE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>';
+
+  const groupHead = (label, count) => el("div.group-head", null,
+    el("span", { text: label }), el("span.count", { text: String(count) }));
+
+  const fleetStates = [["needs-input", "Needs input"], ["working", "Working"], ["idle", "Idle / Done"]];
+  const fleetState = (state) => state === "needs-input" || state === "working" ? state : "idle";
+  const statusLabels = { idle: "Idle", working: "Working", "needs-input": "Needs input", waiting: "Waiting", done: "Done", unknown: "Unknown", stopped: "Stopped" };
+  function renderFleet(s, rows) {
+    const lists = [
+      ["needs-input", "Needs input"], ["working", "Working"], ["done", "Recently done"],
+    ].map(([state, title]) => ({state, title, entries: rows.filter((row) => row.status === state)}));
+    const root = $("#fleet-snapshot");
+    // Сигнатура только по видимым полям: ms/waitingSinceMs меняются на каждом
+    // heartbeat и без того пересобирали бы весь список, перезапуская анимации
+    // иконок (мерцание). Порядок учитывается — реальная пересортировка всё ещё
+    // вызывает перерендер.
+    const signature = JSON.stringify(lists.map(({entries}) => entries.map((row) => ({
+      k: row.key, s: row.status, a: row.active ? 1 : 0, kind: row.kind, id: row.id,
+      m: row.brand && row.brand.key, t: row.title, n: row.address || "", g: row.group || "",
+      stuck: row.status === "waiting" && Date.now() - row.waitingSinceMs > STUCK_MS,
+    }))));
+    if (root.dataset.signature === signature) return;
+    root.dataset.signature = signature;
+    const focused = root.contains(document.activeElement) && document.activeElement.dataset.fleetTarget;
+    root.replaceChildren(el("div.fleet-totals", null, ...lists.map(({state, title, entries}) =>
+      el("div.fleet-total", {dataset:{state}}, el("strong", {text:entries.length}), el("span", {text:title})))),
+      ...lists.map(({state, title, entries}) => el("section.fleet-section", null, el("h2", {text:title}),
+        ...(entries.length ? (state === "done" ? entries.slice(0, 8) : entries).map((row) => {
+          const name = agentName(row);
+          return el("button.fleet-entry", {type:"button", dataset:{fleetTarget:row.key}, title:row.sub,
+            onclick: () => row.kind === "herdr" ? navigateHerdr(row.id) : navigate(row.id)},
+            el("span.fleet-entry-name", {text:name}), el("span.fleet-entry-task", {text:row.title}),
+            el("span.fleet-entry-context", {text:row.workspace || "—"}), el("span.fleet-arrow", {text:"→", "aria-hidden":"true"}));
+        }) : [el("p.fleet-zero", {text: state === "done" ? "No recent completions" : "No agents in this state"})]))));
+    if (focused) [...root.querySelectorAll("[data-fleet-target]")].find((node) => node.dataset.fleetTarget === focused)?.focus({preventScroll:true});
+  }
+
+  const agentName = (row) => row.address ? `@${row.address.replace(/^@/, "")}` : row.name || "Unnamed agent";
+  function agentRowNode(s, row) {
+    const brand = row.brand;
+    const label = row.status === "waiting" ? `Waiting · ${waitText(Date.now() - row.waitingSinceMs)}` : statusLabels[row.status];
+    const external = row.kind === "herdr";
+    const name = agentName(row);
+    const prepared = OMP.sidebar.prepareBrandSvg(brand.key, `<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true">${brand.paths}</svg>`);
+    const open = el("button.fleet-open", {
+      type: "button", title: `${row.address ? row.address + "\n" : ""}${row.title}\n${row.sub}\n${label}`,
+      "aria-current": row.active ? "true" : null, "aria-label": `${name}, ${label}`, dataset: { fleetFocus: `open:${row.key}` },
+      onclick: () => external ? navigateHerdr(row.id) : navigate(row.id),
+    }, el("span.sess-brand.brand-mark" + (row.status === "working" ? ".working" : ""), {
+      role: "img", "aria-label": brand.label,
+      dataset: prepared.split ? { brand: brand.key, state: row.status, split: "1" } : { brand: brand.key, state: row.status },
+      html: prepared.html,
+    }), el("span.fleet-name", { text: name }),
+    el("span.sess-status." + row.status + (row.status === "waiting" && Date.now() - row.waitingSinceMs > STUCK_MS ? ".stuck" : ""), { "aria-hidden": "true" }));
+    if (external) {
+      const copy = row.address ? el("button.row-action.fleet-menu", {
+        type: "button", title: "Copy Namedrop address", "aria-label": `Copy ${row.address}`, text: "⧉",
+        dataset: { fleetFocus: `copy:${row.key}` },
+        onclick: async () => {
+          const ok = await OMP.copyText(row.address);
+          OMP.toast(ok ? `Copied ${row.address}` : "Clipboard unavailable", ok ? "success" : "error");
+        },
+      }) : null;
+      return el("div.session-row.sidebar-row.fleet-row" + (row.active ? ".active" : ""), { dataset: { herdrPane: row.id } }, open, copy);
+    }
+    const menu = el("button.row-action.fleet-menu", {
+      type: "button", dataset: { fleetFocus: `menu:${row.id}` }, title: "Agent actions", "aria-label": `Actions for ${row.title}`, text: "⋯",
+      onclick: (e) => rowMenu(e.currentTarget, s, row),
+    });
+    return el("div.session-row.sidebar-row.fleet-row" + (row.active ? ".active" : ""), {
+      oncontextmenu: (e) => { e.preventDefault(); rowMenu(e.target, s, row); },
+    }, open, menu);
+  }
+
+  const rowNode = (s, row) => {
+    const icon = el("span.sess-dot", { "aria-hidden": "true" });
+    const details = el("div.sess-sub", { text: row.sub });
+    const chip = row.status ? el("span.muted-run", { text: row.status }) : null;
+    const actions = el("span.sess-actions", null,
+      el("button.row-action" + (row.pinned ? ".pinned" : ""), { title: row.pinned ? "Unpin" : "Pin", html: PIN_SVG, onclick: (e) => { e.stopPropagation(); togglePin(s, row); } }),
+      el("button.row-action", { title: "New session from this one", html: FORK_SVG, onclick: (e) => { e.stopPropagation(); forkFrom(s, row); } }),
+      el("button.row-action", { title: row.archived ? "Unarchive" : "Archive", html: ARCHIVE_SVG, onclick: (e) => { e.stopPropagation(); toggleArchive(s, row); } }),
+      el("button.row-action", { title: "Open in new window", html: NEWWIN_SVG, onclick: (e) => { e.stopPropagation(); openInNewWindow(s, row); } }),
+      el("button.row-action", { title: "More", text: "⋯", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, s, row); } }));
+    const main = el("div.main", null, icon,
+      el("span.sess-title", { text: row.title }), chip, actions);
+    return el("div.session-row" + (row.active ? ".active" : ""), {
+      title: row.path || row.sub,
+      onclick: () => { if (row.kind === "agent") navigate(row.id); else openSession(s, row); },
+      oncontextmenu: (e) => { e.preventDefault(); rowMenu(e.target, s, row); },
+    }, main, details);
+  };
+
+  function togglePin(s, row) {
+    const now = OMP.sidebar.togglePinned(row.key);
+    OMP.toast(now ? "Pinned" : "Unpinned", "success");
+    renderSidebar(S());
+  }
+
+  // "New from": continue a session as a fresh agent without hijacking this
+  // tab — the stored resume flow for rows with a file, the attached agent's
+  // own fork rpc for the current session.
+  async function forkFrom(s, row) {
+    if (row.kind === "agent" && row.id === S().agentId && S().ws) {
+      try { await app.rpc("fork"); OMP.toast("Forked into a new session file", "success"); } catch (e) { return OMP.toast(e.message, "error"); }
+      s.state = await app.rpc("get_state").catch(() => s.state);
+      renderHeader(s);
+      refreshAgents(s);
+      loadSessions(s);
+      return;
+    }
+    if (!row.path) return OMP.toast("No session file to fork", "warning");
+    const a = await spawnQuiet({ cwd: row.cwd || s.project, resume: row.path });
+    if (a) OMP.toast("New session started from this one", "success");
+  }
+
+  // Soft-hide a row behind the collapsible "Archived" group (persisted in
+  // localStorage "omp-archived-sessions" via the sidebar helpers).
+  function toggleArchive(s, row) {
+    const now = OMP.sidebar.toggleArchived(row.key);
+    OMP.toast(now ? "Archived" : "Unarchived", "success");
+    renderSidebar(S());
+  }
+
+  async function renameRow(s, row) {
+    const name = await OMP.dialogs.promptText("Rename session", { value: row.title || "" }).promise;
+    if (!name || !name.trim()) return;
+    const n = name.trim();
+    try {
+      if (row.kind === "agent" && row.id === S().agentId && S().ws) {
+        await app.rpc("set_session_name", { name: n });
+      } else if (row.path) {
+        await api("/api/sessions/rename", { method: "POST", body: { path: row.path, name: n } });
+      } else {
+        return OMP.toast("No session file to rename", "warning");
+      }
+    } catch (e) { return OMP.toast(e.message, "error"); }
+    await refreshAgents(S());
+    loadSessions(S());
+    if (row.id === S().agentId) {
+      S().state = await app.rpc("get_state").catch(() => S().state);
+      renderHeader(S());
+    }
+  }
+
+  // Resume a stored session into an agent without hijacking this tab.
+  async function spawnQuiet(body) {
+    try {
+      const a = await OMP.createSession(body);
+      await refreshAgents(S());
+      if (a && a.herdrPane) refreshHerdr(S());
+      return a;
+    } catch (e) { OMP.toast("Could not start agent: " + e.message, "error", 8000); return null; }
+  }
+
+  function openInNewWindow(s, row) {
+    const ow = (id) => OMP.desktop && typeof OMP.desktop.openWindow === "function"
+      && OMP.desktop.openWindow("#/a/" + id);
+    if (row.kind === "agent") { if (row.id) ow(row.id); return; }
+    spawnQuiet({ cwd: row.cwd || s.project, resume: row.path }).then((a) => { if (a) ow(a.id); });
+  }
+
+  // Continue a session in a terminal (`omt attach <id>` in a new Windows
+  // Terminal tab); stored sessions are opened as an agent first.
+  async function openInTerminal(s, row) {
+    const id = row.kind === "agent" ? row.id : (await spawnQuiet({ cwd: row.cwd || s.project, resume: row.path }) || {}).id;
+    if (!id) return;
+    try {
+      await api("/api/agents/" + encodeURIComponent(id) + "/terminal", { method: "POST", body: {} });
+      OMP.toast("Opened in a terminal (omt attach)", "success");
+    } catch (e) { OMP.toast("Terminal: " + e.message, "error", 8000); }
+  }
+
+  function rowMenu(anchor, s, row) {
+    const items = [
+      { label: "Rename…", run: () => renameRow(s, row) },
+      { label: row.pinned ? "Unpin" : "Pin", run: () => togglePin(s, row) },
+      "-",
+      { label: "New session from this one", run: () => forkFrom(s, row) },
+      { label: row.archived ? "Unarchive" : "Archive", run: () => toggleArchive(s, row) },
+      { label: "Open in new window", run: () => openInNewWindow(s, row) },
+      { label: "Open in terminal", run: () => openInTerminal(s, row) },
+    ];
+    if (row.status === "waiting") {
+      items.push("-", { label: "Cancel waiting subagents", run: () => cancelSubagents(S(), row.id) });
+    }
+    if (row.kind === "agent" && row.id === S().agentId) {
+      items.push("-", { label: "Stop agent", run: () => stopAgent(S(), row.id) });
+    }
+    OMP.popupMenu(anchor, items);
   }
 
   // ── data ─────────────────────────────────────────────────────────────────
   async function refreshAgents(s) {
+    let res;
     try {
-      s.agents = (await api("/api/agents")).agents || [];
+      res = await api("/api/agents");
+      s.agents = res.agents || [];
     } catch { return; }
+    window.dispatchEvent(new CustomEvent("omp:agents", { detail: { agents: s.agents } }));
+    // `/desktop` from a terminal asks open pages to show its agent. On the
+    // first poll only a fresh request counts (Tau was just started for it).
+    const f = res.focus;
+    if (f && f.ms > (s.focusSeen || 0)) {
+      const fresh = s.focusSeen !== undefined || Date.now() - f.ms < 60000;
+      s.focusSeen = f.ms;
+      if (fresh && f.id !== s.agentId && s.agents.some((a) => a.id === f.id)) navigate(f.id);
+    } else if (s.focusSeen === undefined) {
+      s.focusSeen = 0;
+    }
     renderSidebar(s);
     renderHeader(s);
+  }
+
+  async function refreshHerdr(s) {
+    if (s.herdrLoading) return;
+    s.herdrLoading = true;
+    try {
+      s.herdr = await api("/api/herdr/agents");
+      renderSidebar(s);
+      if (s.herdrPane) { renderHeader(s); app.updateHerdrStatus(); }
+    } catch { /* Older or non-local hub; local sessions still work. */ }
+    finally { s.herdrLoading = false; }
   }
 
   async function loadSessions(s) {
     if (!s.project) return;
     try {
-      s.sessions = (await api("/api/sessions?cwd=" + encodeURIComponent(s.project))).sessions || [];
+      // Empty `cwd` = the explorer's cross-project history across both
+      // stores (see sessions.rs); rows carry their own `cwd`.
+      s.sessions = (await api("/api/sessions?cwd=")).sessions || [];
     } catch (e) {
-      s.sessions = [];
+      s.sessions = s.sessions || [];
       OMP.toast("Sessions: " + e.message, "error");
     }
     renderSidebar(s);
@@ -153,15 +676,18 @@
 
   function setProject(s, cwd) {
     s.project = cwd;
+    s.sessionsShowAll = false;
     localStorage.setItem("omp-web-project", cwd);
+    window.dispatchEvent(new CustomEvent("omp:project", { detail: { cwd } }));
     loadSessions(s);
   }
 
   async function spawn(body) {
     try {
-      const a = await api("/api/agents", { method: "POST", body });
+      const a = await OMP.createSession(body);
       await refreshAgents(S());
       navigate(a.id);
+      if (a.herdrPane) refreshHerdr(S());
       return a;
     } catch (e) {
       OMP.toast("Could not start agent: " + e.message, "error", 8000);
@@ -187,7 +713,7 @@
     if (i === dirs.length) dir = await OMP.dialogs.pickFolder(s.project || s.info.home).promise;
     if (!dir) return;
     setProject(s, dir);
-    await spawn({ cwd: dir });
+    await spawn({ cwd: dir, ...(OMP.agentPanel ? OMP.agentPanel.creationOptions() : {}) });
   }
 
   async function resumePicker(s, cwd) {
@@ -201,8 +727,7 @@
     if (s.agentId && !s.streaming && !s.dead) {
       try {
         await app.rpc("switch_session", { sessionPath: row.path });
-        const msgs = await app.rpc("get_messages");
-        app.transcript.loadMessages(msgs.messages);
+        app.transcript.loadMessages(await app.getMessages());
         await refreshAgents(s);
         app.S.state = await app.rpc("get_state");
         renderHeader(s);
@@ -212,6 +737,19 @@
       }
     }
     openSession(s, { ...row, cwd });
+  }
+
+  const STUCK_MS = 10 * 60 * 1000;
+  const waitText = (ms) => ms < 3600000 ? Math.max(1, Math.round(ms / 60000)) + "m" : (ms / 3600000).toFixed(ms < 36000000 ? 1 : 0).replace(/\.0$/, "") + "h";
+
+  /** Abort a session parked on background subagents (kills the children). */
+  async function cancelSubagents(s, id) {
+    const ok = await OMP.dialogs.confirmBox("Cancel subagents",
+      "This session is waiting for its background subagents. Cancel them and end the wait? Their unfinished results are lost; the session stays and you can continue it.").promise;
+    if (!ok) return;
+    try { await api("/api/agents/" + id + "/abort", { method: "POST" }); OMP.toast("Subagents cancelled", "success"); }
+    catch (e) { OMP.toast(e.message, "error"); }
+    setTimeout(() => refreshAgents(s), 600);
   }
 
   async function stopAgent(s, id) {
@@ -225,18 +763,6 @@
   }
 
   // ── pickers / actions ──────────────────────────────────────────────────────
-  async function modelPicker(s) {
-    const picked = await OMP.models.browse(app, s.state && s.state.model);
-    if (!picked) return;
-    try {
-      await app.rpc("set_model", { provider: picked.provider, modelId: picked.id });
-      OMP.toast(`Model: ${picked.provider}/${picked.id}`, "success");
-    } catch (e) { OMP.toast(e.message, "error"); }
-    app.S.state = await app.rpc("get_state").catch(() => app.S.state);
-    renderHeader(s);
-    refreshAgents(s);
-  }
-
   // omp-rs effort levels past `max`: workflow by default and its RLM/CLM hybrids.
   const ULTRA_MODES = [
     ["ultracode", "max thinking + workflow (eval workpool) on every substantial task"],
@@ -245,26 +771,71 @@
     ["hypercode", "ultracode + RLM + CLM — everything at once"],
   ];
 
-  async function thinkingPicker(s) {
-    let levels;
-    try { levels = (await app.rpc("get_available_thinking_levels")).levels || []; } catch (e) { return OMP.toast(e.message, "error"); }
-    const st = s.state || {};
-    const cur = st.ultra || st.thinkingLevel;
-    const values = [...levels, ...ULTRA_MODES.map(([n]) => n)];
-    const items = [
-      ...levels.map((l) => ({ label: l, tag: l === cur ? "current" : undefined })),
-      ...ULTRA_MODES.map(([n, d]) => ({ label: n, description: d, tag: n === cur ? "current" : "ultra", cls: "ultra-opt", mode: n })),
-    ];
-    if (st.ultra) { values.push("__ultra_off"); items.push({ label: "ultra off", description: "leave the ultra mode, keep the current effort" }); }
-    const i = await OMP.dialogs.pick("Thinking level", items, { initial: Math.max(0, values.indexOf(cur)) }).promise;
-    if (i == null) return;
-    try {
-      if (values[i] === "__ultra_off") await app.rpc("prompt", { message: "/ultra off" });
-      else await app.rpc("set_thinking_level", { level: values[i] });
-    } catch (e) { return OMP.toast(e.message, "error"); }
-    app.S.state = await app.rpc("get_state").catch(() => app.S.state);
-    renderHeader(s);
+  const modelName = (id) => String(id || "").split("/").pop();
+  const HERDR_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
+  let closeComposerPicker;
+
+  function modelPicker(s, focus = "model") {
+    const anchor = $("#composer-model");
+    if (anchor.disabled) return;
+    if (OMP.providerPicker) { OMP.providerPicker.close(true); return; }
+    const pane = s.herdrPane, agent = s.agentId;
+    const sameSession = () => s.herdrPane === pane && s.agentId === agent;
+    const peer = pane && s.herdr?.agents.find((a) => a.paneId === pane);
+    const currentRef = pane ? String(s.herdrModel || peer?.model || "") : "";
+    const herdrCurrent = currentRef.includes("/") ? { provider: currentRef.split("/")[0], id: modelName(currentRef) } : null;
+    const effort = () => (pane ? s.herdrUltra || s.herdrThinkingLevel : s.state?.ultra || s.state?.thinkingLevel) || "";
+    // Herdr peers take slash commands over their terminal; own sessions use RPC.
+    const pick = (m) => pane ? app.sendHerdr("/model " + m.provider + "/" + m.id, []) : app.rpc("set_model", { provider: m.provider, modelId: m.id });
+    const setEffort = (name) => pane ? app.sendHerdr("/effort " + name, []) : name === "__ultra_off" ? app.rpc("prompt", { message: "/ultra off" }) : app.rpc("set_thinking_level", { level: name });
+    const sync = async () => {
+      if (pane || !sameSession()) return;
+      const next = await app.rpc("get_state").catch(() => null);
+      if (next && sameSession()) s.state = next;
+      if (sameSession()) { renderHeader(s); refreshAgents(s); }
+    };
+    const open = (models, levels) => OMP.openProviderPicker({
+      anchor,
+      models,
+      current: pane ? herdrCurrent : s.state?.model,
+      levels: pane ? HERDR_LEVELS : levels,
+      level: effort(),
+      extras: pane ? [] : [
+        ...ULTRA_MODES.filter(([name]) => !levels.includes(name)),
+        ...(s.state?.ultra ? [["__ultra_off", "Leave ultra mode"]] : []),
+      ],
+      focus,
+      onPick: async (m) => { await pick(m); await sync(); },
+      onLevel: async (name) => { await setEffort(name); await sync(); },
+    });
+    // Open immediately with what is cached. The catalogue is loaded once per
+    // session; the effort levels belong to the *current* model, so they are
+    // re-read on every opening and only cached when the agent answered.
+    open(s.modelCatalog || [], s.thinkingLevels || []);
+    (async () => {
+      try {
+        const [catalog, effortLevels] = await Promise.all([
+          s.modelCatalog ? Promise.resolve({ models: s.modelCatalog }) : app.rpc("get_available_models"),
+          app.rpc("get_available_thinking_levels").catch(() => null),
+        ]);
+        s.modelCatalog = catalog.models || [];
+        if (Array.isArray(effortLevels?.levels)) s.thinkingLevels = effortLevels.levels;
+      } catch {
+        OMP.toast("Could not load models", "error");
+        return;
+      }
+      if (!OMP.providerPicker || !sameSession()) return;
+      const q = document.querySelector("#composer-picker .pp-search");
+      const typed = q ? q.value : "";
+      OMP.providerPicker.close();
+      open(s.modelCatalog, s.thinkingLevels || []);
+      if (!typed) return;
+      const again = document.querySelector("#composer-picker .pp-search");
+      if (again) { again.value = typed; again.dispatchEvent(new Event("input", { bubbles: true })); }
+    })();
   }
+
+  const thinkingPicker = (s) => modelPicker(s, "effort");
 
   function exportHtml(s) {
     const file = s.state && s.state.sessionFile;
@@ -308,7 +879,8 @@
       ["Enter", "send (steer while the agent works)"], ["Alt+Enter", "queue a follow-up while the agent works"],
       ["Shift+Enter", "new line"], ["Esc", "interrupt the running turn"], ["↑ / ↓", "prompt history"],
       ["/", "slash commands (Tab completes)"], ["!cmd", "run a shell command (!!cmd: keep it out of the context)"],
-      ["Ctrl+Shift+M", "model picker"], ["Ctrl+Shift+T", "thinking level"], ["Ctrl+Shift+N", "new session"], ["Ctrl+Shift+R", "resume a session"],
+      ["Ctrl+B", "hide or show the sidebar"],
+      ["Ctrl+Shift+M / Ctrl+Shift+T", "model and effort picker"],
       ["paste / drop", "attach images"],
     ];
     OMP.dialogs.modal({
@@ -326,6 +898,7 @@
     ];
     if (has) {
       items.push("-",
+        { label: "Open in terminal", run: () => openInTerminal(s, { kind: "agent", id: s.agentId }) },
         { label: "Rename…", run: () => rename(s) },
         { label: "Fork session", run: async () => {
           try { await app.rpc("fork"); OMP.toast("Forked into a new session file", "success"); } catch (e) { return OMP.toast(e.message, "error"); }
@@ -334,7 +907,7 @@
         { label: "Compact context", run: async () => {
           app.transcript.addDivider("compacting…");
           try { await app.rpc("compact"); app.transcript.addDivider("context compacted"); } catch (e) { app.transcript.addSystem("Compaction failed: " + e.message, "error"); }
-          app.S.stats = await app.rpc("get_session_stats").catch(() => app.S.stats); renderStatus(s);
+          app.S.stats = await app.rpc("get_session_stats").catch(() => app.S.stats); OMP.repaintUsage();
         } },
         { label: "Copy last response", run: async () => {
           try { const r = await app.rpc("get_last_assistant_text"); const ok = await OMP.copyText(r.text || ""); OMP.toast(ok ? "Copied" : "Clipboard unavailable", ok ? "success" : "error"); } catch (e) { OMP.toast(e.message, "error"); }
@@ -344,9 +917,15 @@
         "-",
         { label: "Stop agent", run: () => stopAgent(s, s.agentId) });
     }
-    items.push("-", { label: "Keyboard shortcuts", run: showHotkeys });
+    items.push("-",
+      { label: "Workspaces…", run: () => OMP.workspaces?.open() },
+      { label: "Session panes…", run: () => OMP.panes?.toggle() },
+      { label: "Activity glyph…", run: () => OMP.appearance.open("activity") },
+      { label: "Appearance…", run: () => OMP.appearance.open() },
+      { label: "Keyboard shortcuts", run: showHotkeys });
     OMP.popupMenu(anchor, items);
   }
+
 
   async function projectMenu(anchor, s) {
     let projects = [];
@@ -359,17 +938,92 @@
   // ── boot ────────────────────────────────────────────────────────────────────
   async function init(a) {
     app = a;
+    // Ticker: keeps the streaming "working m:ss" chip and live tok/s fresh;
+    // otherwise a safe no-op (app.js renders status only on events).
+    setInterval(() => { if (app && S().agentId && (S().streaming || OMP.perf.last)) OMP.repaintUsage(); }, 1000);
     const s = S();
+    // Explorer prefs survive restarts: history grouping, archived group state.
+    try { s.groupByProject = localStorage.getItem("omp-web-group-by") === "project"; } catch { /* storage unavailable */ }
+    try { s.archivedOpen = localStorage.getItem("omp-archived-open") === "true"; } catch { /* storage unavailable */ }
     $("#appearance-btn").onclick = () => OMP.appearance.open();
-    $("#sidebar-toggle").onclick = () => {
-      const appEl = $("#app");
-      if (window.innerWidth <= 760) appEl.classList.toggle("show-sidebar"); else appEl.classList.toggle("no-sidebar");
+    $("#glyph-appearance-btn").onclick = () => OMP.appearance.open("activity");
+    const appEl = $("#app");
+    const sidebarButton = $("#sidebar-toggle");
+    const hideButton = $("#sidebar-hide");
+    const activityCollapse = $("#activity-collapse");
+    const activityExpand = $("#activity-expand");
+    const setActivityCollapsed = (collapsed, persist = true) => {
+      appEl.classList.toggle("activity-collapsed", collapsed);
+      activityCollapse.setAttribute("aria-expanded", String(!collapsed));
+      activityExpand.hidden = !collapsed;
+      if (persist) try { localStorage.setItem("omp-activity-collapsed", String(collapsed)); } catch { /* storage unavailable */ }
     };
+    let activityCollapsed = false;
+    try { activityCollapsed = localStorage.getItem("omp-activity-collapsed") === "true"; } catch { /* storage unavailable */ }
+    setActivityCollapsed(activityCollapsed, false);
+    activityCollapse.onclick = () => setActivityCollapsed(true);
+    activityExpand.onclick = () => setActivityCollapsed(false);
+    const setSidebarHidden = (hidden, persist = true) => {
+      appEl.classList.toggle("no-sidebar", hidden);
+      sidebarButton.setAttribute("aria-expanded", String(!hidden));
+      sidebarButton.title = `${hidden ? "Show" : "Hide"} sidebar (Ctrl+B)`;
+      if (hideButton) {
+        hideButton.setAttribute("aria-pressed", String(hidden));
+        hideButton.title = `${hidden ? "Show" : "Hide"} sidebar (Ctrl+B)`;
+      }
+      if (persist) try { localStorage.setItem("omp-web-sidebar-hidden", String(hidden)); } catch { /* storage unavailable */ }
+    };
+    let sidebarHidden = false;
+    try { sidebarHidden = localStorage.getItem("omp-web-sidebar-hidden") === "true"; } catch { /* storage unavailable */ }
+    setSidebarHidden(sidebarHidden, false);
+    sidebarButton.onclick = () => {
+      if (window.innerWidth <= 760) appEl.classList.toggle("show-sidebar");
+      else setSidebarHidden(!appEl.classList.contains("no-sidebar"));
+    };
+    // Optional in-sidebar hide button (parent adds it): same path as the topbar
+    // toggle, so a hidden menu stays reopenable via #sidebar-toggle / Ctrl+B.
+    if (hideButton) {
+      setSidebarHidden(sidebarHidden, false); // sync its aria/title state
+      hideButton.onclick = () => setSidebarHidden(!appEl.classList.contains("no-sidebar"));
+    }
     $("#new-session").onclick = () => newSession(s, s.project);
+    $("#maps-btn").onclick = toggleMaps;
+    $("#fleet-btn").onclick = toggleFleet;
+    $("#fleet-back").onclick = toggleFleet;
+    const role = $("#new-session-role"), roleOptions = $("#agent-dock");
+    function setRoleOptions(open) {
+      if (OMP.agentPanel) OMP.agentPanel.renderLeft(roleOptions);
+      roleOptions.hidden = !open;
+      role.setAttribute("aria-expanded", String(open));
+      if (open) $("#agent-role")?.focus(); else role.focus();
+    }
+    role.onclick = () => setRoleOptions(roleOptions.hidden);
+    roleOptions.onkeydown = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); setRoleOptions(false); }
+    };
     $("#project-pick").onclick = (e) => projectMenu(e.currentTarget, s);
-    $("#session-filter").oninput = () => renderSidebar(s);
-    $("#model-btn").onclick = () => modelPicker(s);
-    $("#thinking-btn").onclick = () => thinkingPicker(s);
+    // Debounced: the explorer holds the whole history, so re-rendering on
+    // every keystroke would be wasteful.
+    const filter = $("#session-filter"), search = $("#session-search-btn");
+    function setSearch(open) {
+      filter.hidden = !open;
+      search.setAttribute("aria-expanded", String(open));
+      if (open) filter.focus();
+      else { filter.value = ""; renderSidebar(s); search.focus(); }
+    }
+    search.onclick = () => setSearch(filter.hidden);
+    filter.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSearch(false); }
+    });
+    filter.oninput = OMP.sidebar.debounce(() => renderSidebar(s), 150);
+    $("#group-toggle").onclick = () => {
+      s.groupByProject = !s.groupByProject;
+      try { localStorage.setItem("omp-web-group-by", s.groupByProject ? "project" : "date"); } catch { /* storage unavailable */ }
+      renderSidebar(s);
+    };
+    // The stored list is a snapshot: re-scan when the user goes looking.
+    window.addEventListener("focus", () => { loadSessions(s); refreshAgents(s); });
+    $("#composer-model").onclick = () => modelPicker(s);
     $("#menu-btn").onclick = (e) => sessionMenu(e.currentTarget, s);
     $("#session-title").onclick = () => rename(s);
     const wrap = $("#transcript-wrap");
@@ -383,27 +1037,34 @@
     document.addEventListener("keydown", (e) => {
       if ($("#modal-root").childElementCount) return;
       const k = e.key.toLowerCase();
-      if (e.ctrlKey && e.shiftKey && k === "m") { e.preventDefault(); if (s.agentId) modelPicker(s); }
-      else if (e.ctrlKey && e.shiftKey && k === "t") { e.preventDefault(); if (s.agentId) thinkingPicker(s); }
+      if (e.ctrlKey && !e.shiftKey && (k === "b" || e.code === "KeyB")) {
+        e.preventDefault();
+        if (window.innerWidth <= 760) appEl.classList.toggle("show-sidebar");
+        else setSidebarHidden(!appEl.classList.contains("no-sidebar"));
+      }
+      else if (e.ctrlKey && e.shiftKey && k === "m") { e.preventDefault(); if (s.agentId || s.herdrPane) modelPicker(s); }
+      else if (e.ctrlKey && e.shiftKey && k === "t") { e.preventDefault(); if (s.agentId || s.herdrPane) thinkingPicker(s); }
       else if (e.ctrlKey && e.shiftKey && k === "n") { e.preventDefault(); newSession(s, app.currentCwd()); }
+      else if (e.ctrlKey && !e.shiftKey && k === "n") { e.preventDefault(); newSession(s, app.currentCwd()); }
       else if (e.ctrlKey && e.shiftKey && k === "r") { e.preventDefault(); resumePicker(s, app.currentCwd()); }
       else if (e.ctrlKey && e.shiftKey && k === "a") { e.preventDefault(); OMP.appearance.open(); }
+      else if (e.key === "Escape" && S().view === "fleet") { e.preventDefault(); toggleFleet(); $("#fleet-btn").focus(); }
+      else if (e.key === "Escape" && OMP.maps && OMP.maps.isOpen()) { e.preventDefault(); if (!OMP.maps.closeDetail()) toggleMaps(); }
       else if (e.key === "Escape" && (s.streaming || s.bashRunning) && document.activeElement !== $("#composer")) { e.preventDefault(); app.abort(); }
     });
-    setInterval(() => { if (s.streaming) renderStatus(s); }, 1000);
-    setInterval(() => refreshAgents(s), 5000);
+    setInterval(() => { refreshAgents(s); refreshHerdr(s); }, 5000);
     window.addEventListener("hashchange", route);
     try { s.info = await api("/api/info"); } catch (e) { OMP.toast("Server unreachable: " + e.message, "error"); }
     if (!s.project) s.project = s.info.defaultCwd;
+    refreshHerdr(s);
     await refreshAgents(s);
     loadSessions(s);
     const m = location.hash.match(/^#\/a\/([\w-]+)/);
     if (m && !s.agents.some((x) => x.id === m[1])) navigate(null);
     else route();
   }
-
   OMP.shellImpl = {
     init, renderHeader, renderStatus, renderSidebar, renderQueue, renderWidgets, refreshAgents, loadSessions,
-    openSession, newSession, resumePicker, stopAgent, showHotkeys, modelPicker, thinkingPicker, exportHtml,
+    openSession, newSession, resumePicker, stopAgent, showHotkeys, modelPicker, thinkingPicker, exportHtml, setProject,
   };
 })(window.OMP);

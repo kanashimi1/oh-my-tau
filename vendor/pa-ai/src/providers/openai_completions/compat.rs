@@ -24,6 +24,10 @@ use crate::utils_inner::stream_failure::ProviderError;
 #[serde(rename_all = "camelCase", default)]
 pub struct ResolvedCompat {
     pub supports_store: bool,
+    /// Resolved `streamIdleTimeoutMs` (glm coding plan 600 s, local backends 300 s); 0 disables.
+    pub stream_idle_timeout_ms: Option<u64>,
+    /// Resolved `streamFirstEventTimeoutMs` (local serving backends 0 = off).
+    pub stream_first_event_timeout_ms: Option<u64>,
     pub supports_developer_role: bool,
     /// TS reads `?? true`.
     pub supports_multiple_system_messages: Option<bool>,
@@ -137,6 +141,8 @@ pub enum DisableReason {
 }
 
 /// TS `OpenAICompatPolicy.reasoning`.
+// Mirrors the TS compat-policy boolean fields.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug)]
 pub struct ReasoningPolicy {
     pub model_supported: bool,
@@ -473,6 +479,7 @@ mod tests {
     };
     use serde_json::json;
 
+    #[allow(clippy::needless_pass_by_value)] // test helper mirroring the Model constructor shape
     fn model(
         provider: &str,
         id: &str,
@@ -492,6 +499,7 @@ mod tests {
         m
     }
 
+    #[allow(clippy::needless_pass_by_value)] // test helper mirroring the request-entry shape
     fn body(model: &Model, options: OpenAICompletionsOptions, system: Option<&str>) -> Value {
         let context = Context {
             system_prompt: system.map(str::to_string),

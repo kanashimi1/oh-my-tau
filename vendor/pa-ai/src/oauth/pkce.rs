@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 /// A PKCE pair: the verifier is the token-exchange secret, the
 /// challenge travels in the authorization URL.
+#[must_use]
 pub fn generate_pkce() -> (String, String) {
     let verifier = base64url(&random_bytes(32));
     let challenge = base64url(Sha256::digest(verifier.as_bytes()).as_slice());

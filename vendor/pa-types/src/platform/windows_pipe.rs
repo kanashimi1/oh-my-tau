@@ -13,6 +13,11 @@ use tokio::net::windows::named_pipe::{
 };
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex as AsyncMutex;
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 
 use super::transport::BlockingTransportStream;
 
@@ -39,27 +44,60 @@ impl NamedPipeListener {
     /// fails when another process owns the name (a live Unix socket blocking
     /// `bind`); a stale pipe cannot exist - instances die with their process.
     pub(crate) fn bind(name: &str) -> io::Result<Self> {
-        let first = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(name)?;
+        let first = create_local_pipe(name, true)?;
         Ok(Self {
             name: name.to_string(),
             pending: AsyncMutex::new(Some(first)),
         })
     }
 
-    /// Hand the next client a connected server instance. The next instance is created before
-    /// waiting, so a creation failure surfaces first; two instances listen while this call waits,
-    /// keeping clients off the busy path.
+    /// Wait on the stored instance so a cancelled accept leaves it intact.
     pub(crate) async fn accept(&self) -> io::Result<NamedPipeServer> {
         let mut pending = self.pending.lock().await;
-        let next = ServerOptions::new().create(&self.name)?;
         let server = pending
-            .replace(next)
+            .as_ref()
             .expect("a listening instance is always kept ready");
         server.connect().await?;
-        Ok(server)
+        let next = create_local_pipe(&self.name, false)?;
+        Ok(pending
+            .replace(next)
+            .expect("the connected instance is still stored"))
     }
+}
+
+// The socket carries agent commands. The Windows default DACL for named pipes
+// permits access by other accounts; restrict it to the owner and SYSTEM instead.
+fn create_local_pipe(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    let sddl: Vec<u16> = "D:P(A;;GA;;;OW)(A;;GA;;;SY)\0".encode_utf16().collect();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: NUL-terminated input and a valid output pointer. On success the
+    // returned descriptor lives until LocalFree, after CreateNamedPipe copies it.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &raw mut descriptor,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let mut attrs = SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(std::mem::size_of::<SECURITY_ATTRIBUTES>()).unwrap_or_default(),
+        lpSecurityDescriptor: descriptor,
+        bInheritHandle: 0,
+    };
+    // SAFETY: attrs and its non-inheritable descriptor are valid for this call.
+    let pipe = unsafe {
+        ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(name, (&raw mut attrs).cast())
+    };
+    // SAFETY: the successful conversion returned a LocalFree-owned allocation.
+    unsafe { LocalFree(descriptor) };
+    pipe
 }
 
 /// Open a client connection; a busy pipe (`ERROR_PIPE_BUSY`) is retried until the server frees one
@@ -218,7 +256,7 @@ mod tests {
     #[tokio::test]
     async fn pipe_roundtrip_through_public_api() {
         let path = test_pipe("async-roundtrip");
-        let listener = bind_transport(&path).await.expect("bind");
+        let listener = bind_transport(&path).expect("bind");
         let connect_path = path.clone();
         let client =
             tokio::spawn(async move { connect_transport(&connect_path).await.expect("connect") });
@@ -239,9 +277,8 @@ mod tests {
     #[tokio::test]
     async fn second_bind_on_a_live_pipe_name_fails() {
         let path = test_pipe("bind-conflict");
-        let _listener = bind_transport(&path).await.expect("first bind");
+        let _listener = bind_transport(&path).expect("first bind");
         let error = bind_transport(&path)
-            .await
             .err()
             .expect("a live pipe name must not be rebindable");
         assert!(
@@ -260,7 +297,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().expect("server runtime");
             runtime.block_on(async move {
-                let listener = bind_transport(&server_path).await.expect("bind");
+                let listener = bind_transport(&server_path).expect("bind");
                 ready_tx.send(()).expect("listener ready");
                 let server = listener.accept().await.expect("accept");
                 let (mut reader, mut writer) = server.split();

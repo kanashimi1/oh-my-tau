@@ -1,12 +1,13 @@
 //! Integration tests: persistent JS kernel — state across cells, top-level
 //! await, timeout force-kill, omp-style error formatting.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test code: a failed step should fail the test loudly
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use omp_eval::js::{default_runtime, JsKernel};
-use omp_eval::{CellResult, CellStatus};
+use omp_eval::{CellResult, CellStatus, ExecOptions};
 mod common;
 
 fn kernel(tag: &str) -> JsKernel {
@@ -73,6 +74,32 @@ fn state_persists_across_cells() {
 
     let r3 = k.execute("accum + double(1)", None).expect("cell 3");
     assert_eq!(r3.output, "43\n");
+    k.shutdown();
+}
+
+#[test]
+fn output_sink_receives_stdout_and_result_without_retaining_output() {
+    if !common::require_bun("output_sink_receives_stdout_and_result_without_retaining_output") {
+        return;
+    }
+    let k = kernel("output-sink");
+    let chunks = std::sync::Mutex::new(Vec::new());
+    let sink = |text: &str| chunks.lock().expect("chunks").push(text.to_owned());
+    let result = k
+        .execute_with(
+            "print('before')\n'sink-result'",
+            ExecOptions {
+                output_sink: Some(&sink),
+                ..ExecOptions::default()
+            },
+        )
+        .expect("cell");
+    assert!(chunks.lock().expect("chunks").concat().contains("before"));
+    assert_eq!(
+        chunks.lock().expect("chunks").concat(),
+        "before\n\"sink-result\"\n"
+    );
+    assert_eq!(result.output, "");
     k.shutdown();
 }
 
@@ -209,4 +236,41 @@ fn display_and_prelude_helpers() {
         .is_some_and(|s| s.contains("a: 1")));
     std::fs::remove_file(&file).ok();
     k.shutdown();
+}
+
+/// The runtime is pinned to an absolute path at start, so kernel respawns
+/// survive a host whose live `PATH` no longer carries Bun (desktop agents
+/// run for days; a rotated `PATH` made every respawn exit 127 inside
+/// `setsid` and cells failed with a raw `Broken pipe (os error 32)`).
+#[test]
+fn runtime_pinned_to_absolute_path() {
+    if !common::require_bun("runtime_pinned_to_absolute_path") {
+        return;
+    }
+    let k = kernel("abs-runtime");
+    let runtime = k.runtime();
+    assert!(
+        runtime.contains(std::path::MAIN_SEPARATOR),
+        "absolute: {runtime}"
+    );
+    assert!(std::path::Path::new(runtime).is_file(), "exists: {runtime}");
+    let result = k
+        .execute("1 + 1", Some(Duration::from_secs(30)))
+        .expect("cell runs");
+    assert_eq!(result.status, CellStatus::Ok);
+}
+
+/// An unresolvable runtime fails at `start` with a clear message instead of
+/// a `Broken pipe` on the first cell write.
+#[test]
+fn missing_runtime_fails_loudly_at_start() {
+    let dir = std::env::temp_dir().join(format!("omp-eval-js-missing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("cwd");
+    let Err(err) = JsKernel::start("omp-eval-no-such-runtime", &dir) else {
+        panic!("unresolvable runtime must fail at start")
+    };
+    assert!(
+        err.to_string().contains("not found"),
+        "clear message, got: {err}"
+    );
 }

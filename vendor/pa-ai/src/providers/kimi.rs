@@ -50,8 +50,7 @@ fn sanitize_header_value(value: &str, fallback: &str) -> String {
 
 fn proc_string(name: &str) -> String {
     std::fs::read_to_string(format!("/proc/sys/kernel/{name}"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+        .map_or_default(|s| s.trim().to_string())
 }
 
 /// TS `getKimiCommonHeaders`: the device identity every Kimi request carries.
@@ -79,8 +78,7 @@ pub fn common_headers() -> Vec<(String, String)> {
         std::path::PathBuf::from,
     );
     let device_id = std::fs::read_to_string(agent_dir.join("kimi-device-id"))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+        .map_or_default(|s| s.trim().to_string());
     vec![
         ("User-Agent".into(), format!("KimiCLI/{VERSION}")),
         ("X-Msh-Platform".into(), "kimi_cli".into()),
@@ -116,6 +114,7 @@ pub struct AnthropicShim {
 ///
 /// # Errors
 /// The thinking budget leaves no room for the response.
+#[allow(clippy::unnecessary_wraps)] // kept `Result` for parity with the sibling shim constructors
 pub fn anthropic_shim(
     model: &Model,
     view: &ModelView,

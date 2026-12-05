@@ -92,7 +92,7 @@ fn args(call: &Value) -> &Value {
 fn questions(a: &Value) -> Vec<(String, Vec<String>, bool)> {
     a.get("questions")
         .and_then(Value::as_array)
-        .map(|qs| {
+        .map_or_default(|qs| {
             qs.iter()
                 .filter_map(|q| {
                     if let Some(s) = q.as_str() {
@@ -102,7 +102,7 @@ fn questions(a: &Value) -> Vec<(String, Vec<String>, bool)> {
                     let options = q
                         .get("options")
                         .and_then(Value::as_array)
-                        .map(|os| {
+                        .map_or_default(|os| {
                             os.iter()
                                 .filter_map(|o| {
                                     o.as_str().map(sanitize).or_else(|| {
@@ -110,14 +110,12 @@ fn questions(a: &Value) -> Vec<(String, Vec<String>, bool)> {
                                     })
                                 })
                                 .collect()
-                        })
-                        .unwrap_or_default();
+                        });
                     let multi = q.get("multi").and_then(Value::as_bool).unwrap_or(false);
                     Some((sanitize(text), options, multi))
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn first_question(a: &Value) -> Option<String> {

@@ -1,6 +1,6 @@
 //! Laya judge inference (ONNX via `laya-ort`) for judge views.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
@@ -60,9 +60,27 @@ impl Scores {
     }
 }
 
-/// Loaded judge. Owns the ONNX session; not `Sync` (use from one thread).
+#[cfg(not(unix))]
+pub(crate) use crate::onnx::Judge as JudgeBackend;
+#[cfg(unix)]
+pub(crate) use crate::shared::Client as JudgeBackend;
+
+impl ModelPaths {
+    pub(crate) fn load_judge(&self) -> Result<JudgeBackend> {
+        #[cfg(unix)]
+        {
+            JudgeBackend::connect(self)
+        }
+        #[cfg(not(unix))]
+        {
+            JudgeBackend::load(&self.ckpt, &self.onnx, self.threads.max(1))
+        }
+    }
+}
+
+/// Loaded judge: shared daemon on Unix, in-process ONNX elsewhere.
 pub struct Scorer {
-    judge: crate::onnx::Judge,
+    judge: JudgeBackend,
     questions: Value,
 }
 
@@ -70,12 +88,7 @@ impl Scorer {
     /// # Errors
     /// Missing/invalid checkpoint or ONNX file.
     pub fn load(paths: &ModelPaths) -> Result<Self> {
-        let judge = crate::onnx::Judge::load(
-            Path::new(&paths.ckpt),
-            Path::new(&paths.onnx),
-            paths.threads.max(1),
-        )
-        .with_context(|| {
+        let judge = paths.load_judge().with_context(|| {
             format!(
                 "load laya judge (ckpt {}, onnx {})",
                 paths.ckpt.display(),

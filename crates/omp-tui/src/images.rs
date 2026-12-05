@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn placeholder_grid_shape_and_diacritics() {
         let p = KittyPlacement {
-            image_id: 0x010203,
+            image_id: 0x0001_0203,
             placement_id: Some(2),
             columns: 3,
             rows: 2,
@@ -452,7 +452,7 @@ mod tests {
         // Next pass shows only the first image: previously-live ids[1] is purged.
         b.observe(ids[0], None);
         let suppressed = b.end_pass();
-        assert!(suppressed.is_empty());
+        assert_eq!(suppressed, [] as [u32; 0]);
         assert_eq!(b.take_purge_ids(), vec![ids[1]]);
     }
 

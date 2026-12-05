@@ -131,6 +131,8 @@ pub async fn refresh_anthropic_token(
 }
 
 fn authorization_url(challenge: &str, verifier: &str) -> String {
+    // invariant: AUTHORIZE_URL is a compile-time constant that parses.
+    #[allow(clippy::expect_used)]
     let mut url = Url::parse(AUTHORIZE_URL).expect("the authorize url parses");
     for (name, value) in [
         ("code", "true"),
@@ -618,8 +620,7 @@ mod tests {
             parsed
                 .query_pairs()
                 .find(|(key, _)| key == name)
-                .map(|(_, value)| value.to_string())
-                .unwrap_or_default()
+                .map_or_default(|(_, value)| value.to_string())
         };
         assert_eq!(param("code"), "true");
         assert_eq!(param("client_id"), ANTHROPIC_CLIENT_ID);

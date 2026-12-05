@@ -266,7 +266,7 @@ mod tests {
         let AgentMessage::Standard(Message::ToolResult(tr)) = &messages[2] else {
             panic!("expected tool result");
         };
-        assert!(tr.content.is_empty());
+        assert_eq!(tr.content, [] as [pa_agent::types::ToolResultContent; 0]);
     }
 
     #[test]

@@ -137,10 +137,7 @@ async fn handle_login(rt: &Arc<Runtime>, provider_id: &str) {
     };
     // Provider-scoped discovery so the unlocked models appear in-session; never fails the login.
     let _ = omp_providers::refresh_async(&dir, Some(providers::store_as(provider_id))).await;
-    let who = identity
-        .describe()
-        .map(|w| format!(" as {w}"))
-        .unwrap_or_default();
+    let who = identity.describe().map_or_default(|w| format!(" as {w}"));
     output(
         rt,
         &format!(

@@ -137,8 +137,8 @@ mod tests {
 
     #[test]
     fn empty_and_whitespace() {
-        assert!(sentences("").is_empty());
-        assert!(sentences("   \n\t ").is_empty());
+        assert_eq!(sentences(""), [] as [std::string::String; 0]);
+        assert_eq!(sentences("   \n\t "), [] as [std::string::String; 0]);
     }
 
     #[test]

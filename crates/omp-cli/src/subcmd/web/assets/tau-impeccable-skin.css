@@ -1,0 +1,93 @@
+/* tau-impeccable-skin.css — живой скин поверх omt web (v4.10.0 принципы impeccable) */
+/* 1) типографика: шкала 11/13/16/20 — все 10–13px сходятся в две ступени */
+.small{font-size:13px !important}
+.side-title{font-size:11px !important}
+.item .sub{font-size:11px !important}
+.badge{font-size:11px !important}
+.link-btn{font-size:11px !important}
+.chip{font-size:13px !important}
+.session-title{font-size:13px !important}
+.msg .meta{font-size:11px !important}
+.md table{font-size:13px !important}
+.thinking{font-size:13px !important}
+.thinking summary{font-size:13px !important}
+.error-box{font-size:13px !important}
+.divider{font-size:11px !important}
+.summary-box{font-size:13px !important}
+.tool-head{font-size:13px !important}
+.tool-dur{font-size:11px !important}
+.tool-label{font-size:11px !important}
+.more-btn{font-size:13px !important}
+.attachment button{font-size:11px !important}
+.ac-desc{font-size:13px !important}
+.queue-band{font-size:13px !important}
+.modal-foot .hint{font-size:11px !important}
+.option .desc{font-size:13px !important}
+.option .tag{font-size:11px !important}
+.question .qh{font-size:11px !important}
+.toast{font-size:13px !important}
+kbd{font-size:11px !important}
+
+/* 1b) размеры, живущие в font: shorthand (system/toast/kbd) */
+kbd{font-size:11px !important}
+.md code{font-size:13px !important}
+.codeblock .code-head{font-size:11px !important}
+.codeblock pre{font-size:13px !important}
+.copy-btn{font-size:11px !important}
+.system{font-size:13px !important}
+.tool-name{font-size:13px !important}
+.tool-sum{font-size:13px !important}
+.chat-file-preview-name{font-size:11px !important}
+.tool-body pre, .tool-tail{font-size:13px !important}
+.ac-name{font-size:13px !important}
+.ac-hint{font-size:13px !important}
+.statusbar{font-size:11px !important}
+.widgets{font-size:13px !important}
+.modal textarea{font-size:13px !important}
+.crumbs{font-size:13px !important}
+
+/* 2) радиусы: 4/6/7→6, 8/10→8 (50% и ≥12 не трогаем) */
+kbd{border-radius:6px !important}
+#session-list::-webkit-scrollbar-thumb, #subagents-dock::-webkit-scrollbar-thumb, #transcript-wrap::-webkit-scrollbar-thumb{border-radius:8px !important}
+.item{border-radius:8px !important}
+.filter{border-radius:8px !important}
+.badge{border-radius:6px !important}
+button.primary{border-radius:8px !important}
+button.danger{border-radius:8px !important}
+button.secondary{border-radius:8px !important}
+.icon-btn{border-radius:8px !important}
+.msg.user img, .tool-body img{border-radius:6px !important}
+.md code{border-radius:6px !important}
+.codeblock{border-radius:8px !important}
+.error-box{border-radius:8px !important}
+.system{border-radius:6px !important}
+.summary-box{border-radius:8px !important}
+/* tool cards */ .tool{border-radius:8px !important}
+.tool-head{border-radius:6px !important}
+.chat-file-preview img, .chat-file-preview video{border-radius:6px !important}
+.chat-file-preview iframe{border-radius:6px !important}
+.tool-body pre, .tool-tail{border-radius:6px !important}
+.ta-wrap{border-radius:8px !important}
+#composer, .ta-hl{border-radius:8px !important}
+.attachment img{border-radius:6px !important}
+.autocomplete{border-radius:8px !important}
+.modal input[type=text], .modal textarea{border-radius:8px !important}
+.option{border-radius:8px !important}
+.menu{border-radius:8px !important}
+.menu button{border-radius:6px !important}
+.toast{border-radius:8px !important}
+/* 3) тени: две ступени вместо четырёх разнородных */
+.autocomplete{box-shadow:0 16px 44px rgba(0,0,0,.42) !important}
+.modal{box-shadow:0 16px 44px rgba(0,0,0,.42) !important}
+.menu{box-shadow:0 16px 44px rgba(0,0,0,.42) !important}
+.toast{box-shadow:0 16px 44px rgba(0,0,0,.42) !important}
+/* 4) статусы: точка + тонировка вместо цветной левой кромки (fix side-tab) */
+.system,.toast{border-left:1px solid var(--border) !important;padding:10px 12px !important}
+.system::before,.toast::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:baseline}
+.system::before{background:var(--info)} .system.warn::before{background:var(--warn)} .system.error::before{background:var(--err)} .system.ok::before{background:var(--ok)}
+.toast::before{background:var(--info)} .toast.warning::before{background:var(--warn)} .toast.error::before{background:var(--err)} .toast.success::before{background:var(--ok)}
+/* 5) ultra-режимы: один фирменный volt-градиент, без shimmer-радуги */
+.ultra-text,.ultra-text[data-mode]{animation:none !important;background-image:linear-gradient(90deg,#8aefa7,#16b68e) !important}
+/* 6) сцена и мелкий контраст */
+#night-sky{opacity:.4;filter:saturate(.6)}
+[data-theme]{--fg-faint:#8a919b !important}

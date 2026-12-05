@@ -20,6 +20,7 @@ pa-types.workspace = true
 pa-ai.workspace = true
 pa-agent.workspace = true
 regex = "1"
+xxhash-rust = { version = "0.8", features = ["xxh32"] }
 ignore = "0.4"
 globset = "0.4"
 omp-providers = { path = "../omp-providers" }
@@ -27,12 +28,14 @@ omp-session = { path = "../omp-session" }
 omp-ext = { path = "../omp-ext" }
 omp-compact = { path = "../omp-compact" }
 omp-task = { path = "../omp-task" }
+omp-hub = { path = "../omp-hub" }
 omp-eval = { path = "../omp-eval" }
 omp-wasm = { path = "../omp-wasm" }
 omp-mcp = { path = "../omp-mcp" }
 omp-lsp = { path = "../omp-lsp" }
 omp-judge = { path = "../omp-judge", default-features = false }
 tracing = { workspace = true }
+ts-rs = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "http2"] }
 serde_yaml_ng = "0.10"
 rand = "0.8"
@@ -52,6 +55,7 @@ omp-settings = { path = "../omp-settings" }
 omp-tui = { path = "../omp-tui" }
 omp-stats = { path = "../omp-stats" }
 omp-collab = { path = "../omp-collab" }
+omp-sandbox = { path = "../omp-sandbox" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
 flate2 = "1"
@@ -72,14 +76,12 @@ onnx = ["omp-judge/onnx"]
 # Off by default: the existing pure-Rust dedup path is used unless enabled.
 goose = ["dep:omp-goose"]
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# Landlock + seccomp confinement for tool subprocesses (`/sandbox`,
-# features/sandbox.rs); omt re-executes itself as the confinement launcher.
-omp-sandbox = { path = "../omp-sandbox" }
-
 [dev-dependencies]
 tempfile = "3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.29", default-features = false, features = ["signal", "inotify"] }

@@ -695,6 +695,13 @@ pub static SETTINGS: &[SettingDef] = &[
         credential: false,
     },
     SettingDef {
+        id: "context.modelVariants",
+        ty: crate::SettingType::Record,
+        env: None,
+        default_yaml: Some("{}"),
+        credential: false,
+    },
+    SettingDef {
         id: "contextFiles.extra",
         ty: crate::SettingType::Array,
         env: None,
@@ -3571,6 +3578,13 @@ pub static SETTINGS: &[SettingDef] = &[
         ty: crate::SettingType::Number,
         env: None,
         default_yaml: Some("500"),
+        credential: false,
+    },
+    SettingDef {
+        id: "tools.codeMode",
+        ty: crate::SettingType::Boolean,
+        env: None,
+        default_yaml: Some("true"),
         credential: false,
     },
     SettingDef {

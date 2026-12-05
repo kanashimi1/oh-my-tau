@@ -620,11 +620,10 @@ mod liveness_tests {
             return;
         }
         // A spawned `ps` resolves to the fake and would answer `Some("ps:...")`.
-        assert!(!std::process::Command::new("ps")
-            .output()
-            .unwrap()
-            .stdout
-            .is_empty());
+        assert_ne!(
+            std::process::Command::new("ps").output().unwrap().stdout,
+            [] as [u8; 0]
+        );
         assert_eq!(process_start_id(100_000_000), None);
         assert!(process_start_id(std::process::id()).is_some());
     }
@@ -784,12 +783,10 @@ mod executable_path_tests {
         let current = std::env::current_exe().expect("current_exe");
         let resolved_name = resolved
             .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().to_string());
         let current_name = current
             .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().to_string());
         assert_eq!(
             resolved_name, current_name,
             "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"

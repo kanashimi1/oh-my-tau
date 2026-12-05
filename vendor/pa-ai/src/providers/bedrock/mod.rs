@@ -521,10 +521,9 @@ async fn run_stream(
         bearer_token.is_some() && std::env::var("AWS_BEDROCK_SKIP_AUTH").as_deref() != Ok("1");
 
     if use_bearer {
-        headers.push((
-            "authorization".into(),
-            format!("Bearer {}", bearer_token.expect("checked above")),
-        ));
+        if let Some(token) = &bearer_token {
+            headers.push(("authorization".into(), format!("Bearer {token}")));
+        }
         for (name, value) in &extra_signed_headers {
             headers.push((name.clone(), value.clone()));
         }
@@ -557,9 +556,7 @@ async fn run_stream(
     // The TS request-handler selection: http2 by default, http1 for AWS_BEDROCK_FORCE_HTTP1 or a
     // proxy environment. Cleartext endpoints speak h2c prior-knowledge HTTP/2 directly; https
     // endpoints negotiate h2 via TLS ALPN through reqwest.
-    let scheme = url::Url::parse(&url)
-        .map(|parsed| parsed.scheme().to_string())
-        .unwrap_or_default();
+    let scheme = url::Url::parse(&url).map_or_default(|parsed| parsed.scheme().to_string());
     let endpoint_port = bedrock_endpoint_port(&url);
     let transport = crate::providers::bedrock::h2::select_transport(
         &scheme,
@@ -580,6 +577,8 @@ async fn run_stream(
                     port: endpoint_port,
                 },
                 transport: crate::utils_inner::http::Transport::Http1,
+                stream_idle_timeout_ms: None,
+                stream_first_event_timeout_ms: None,
             })
             .await?,
         ),
@@ -596,6 +595,8 @@ async fn run_stream(
                     port: endpoint_port,
                 },
                 transport: crate::utils_inner::http::Transport::H2Alpn,
+                stream_idle_timeout_ms: None,
+                stream_first_event_timeout_ms: None,
             })
             .await?,
         ),
@@ -705,6 +706,8 @@ async fn run_stream(
 
 use crate::providers::bedrock::convert::build_system_prompt as build_system_prompt_blocks;
 
+// invariant: the early return above guarantees `reasoning` is Some on this path.
+#[allow(clippy::expect_used)]
 pub fn stream_simple_bedrock(
     model: &Model,
     context: &Context,

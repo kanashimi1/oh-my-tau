@@ -46,8 +46,7 @@ fn thinking_level_map_of(thinking: &Value) -> BTreeMap<ModelThinkingLevel, Optio
     let efforts: Vec<&str> = thinking
         .get("efforts")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
     let effort_map = thinking.get("effortMap").and_then(Value::as_object);
     let mut map = BTreeMap::new();
     for level in [
@@ -139,6 +138,5 @@ pub fn compat_overrides(model: &Model) -> Map<String, Value> {
     model
         .compat
         .as_ref()
-        .map(|c| c.raw.clone().into_iter().collect())
-        .unwrap_or_default()
+        .map_or_default(|c| c.raw.clone().into_iter().collect())
 }

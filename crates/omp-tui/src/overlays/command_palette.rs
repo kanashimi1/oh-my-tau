@@ -256,7 +256,7 @@ mod tests {
         let mut p = palette();
         p.handle_key(KeyEvent::from(KeyCode::Char('m')));
         p.handle_key(KeyEvent::from(KeyCode::Backspace));
-        assert!(p.query.is_empty());
+        assert_eq!(p.query, "");
     }
 }
 
@@ -284,7 +284,7 @@ mod render_tests {
         let p = palette();
         let rows = render_palette(&p, 80, 20);
         let body = rows.join("\n");
-        assert!(body.contains("command"), "title in {:?}", body);
+        assert!(body.contains("command"), "title in {body:?}");
         assert!(body.contains("❯"), "input row");
         assert!(body.contains("/model"));
         assert!(body.contains("/exit"));

@@ -50,6 +50,8 @@ pub fn truncate_tool_result_for_summary(text: &str) -> String {
 
 /// `escapeSummaryBoundaryTags`: stop untrusted text from closing harness-owned boundaries.
 #[must_use]
+// invariant: fixed regex literal always compiles.
+#[allow(clippy::expect_used)]
 pub fn escape_summary_boundary_tags(text: &str) -> String {
     static CELL: OnceLock<Regex> = OnceLock::new();
     let re = CELL.get_or_init(|| {
@@ -81,7 +83,7 @@ fn render_tool_calls(calls: &[&Value]) -> String {
             let args = call
                 .get("arguments")
                 .and_then(Value::as_object)
-                .map(|o| {
+                .map_or_default(|o| {
                     o.iter()
                         .map(|(k, v)| {
                             format!(
@@ -92,8 +94,7 @@ fn render_tool_calls(calls: &[&Value]) -> String {
                         })
                         .collect::<Vec<_>>()
                         .join(", ")
-                })
-                .unwrap_or_default();
+                });
             format!("{}({args})", str_field(call, "name").unwrap_or(""))
         })
         .collect::<Vec<_>>()
@@ -118,10 +119,7 @@ pub fn serialize_conversation(messages: &[Value]) -> String {
     for msg in messages {
         match message_role(msg) {
             "user" => {
-                let content = msg
-                    .get("content")
-                    .map(|c| text_blocks(c, ""))
-                    .unwrap_or_default();
+                let content = msg.get("content").map_or_default(|c| text_blocks(c, ""));
                 if !content.is_empty() {
                     parts.push(format!("[User]: {content}"));
                 }
@@ -161,10 +159,7 @@ pub fn serialize_conversation(messages: &[Value]) -> String {
                 if str_field(msg, "toolCallId").is_some_and(|id| useless.contains(&id)) {
                     continue;
                 }
-                let content = msg
-                    .get("content")
-                    .map(|c| text_blocks(c, ""))
-                    .unwrap_or_default();
+                let content = msg.get("content").map_or_default(|c| text_blocks(c, ""));
                 if truthy(Some(&Value::String(content.clone()))) {
                     parts.push(format!(
                         "[Tool Result]: {}",
