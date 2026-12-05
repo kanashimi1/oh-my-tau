@@ -69,6 +69,7 @@ pub struct Loaded {
 pub fn load(path: &Path) -> Result<Loaded> {
     let buf = scan::FileBuf::read(path)?;
     /// One line's parse result, in file order after assembly.
+    #[allow(clippy::large_enum_variant)] // Keep the parsed record inline in the scan result.
     enum Item {
         Line(Line),
         Malformed(Malformed),

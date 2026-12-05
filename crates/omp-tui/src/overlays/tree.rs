@@ -364,7 +364,7 @@ mod tests {
         nav.set_entries(&user_entries(), TreeMode::Rewind);
         nav.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
         nav.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE));
-        assert!(nav.visible.is_empty());
+        assert_eq!(nav.visible, [] as [usize; 0]);
         nav.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(nav.visible.len(), 3);
     }

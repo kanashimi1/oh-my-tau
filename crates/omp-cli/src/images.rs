@@ -410,7 +410,7 @@ mod tests {
         std::fs::write(&path, png_bytes(300, 300, [0, 200, 0])).unwrap();
         let content = read_image(&path).unwrap();
         assert_eq!(content.mime_type, "image/png");
-        assert!(!content.data.is_empty());
+        assert_ne!(content.data, "");
         // base64 decodes back to a valid PNG.
         let mut raw = Vec::new();
         base64_decode(&content.data).read_to_end(&mut raw).unwrap();

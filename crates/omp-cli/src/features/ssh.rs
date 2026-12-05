@@ -378,8 +378,7 @@ pub fn parse_add(tokens: &[String]) -> Result<(String, SshHostConfig)> {
             .pairs
             .iter()
             .find(|(k, _)| k == "name")
-            .map(|(_, v)| v.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, v)| v.clone());
     }
     let pos = positional_tokens(tokens);
     if let Some(dest) = pos.get(1) {

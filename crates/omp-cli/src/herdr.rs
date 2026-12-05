@@ -462,8 +462,7 @@ mod tests {
 
     fn read_log(dir: &Path) -> Vec<String> {
         std::fs::read_to_string(dir.join("herdr-stub.log"))
-            .map(|s| s.lines().map(str::to_string).collect())
-            .unwrap_or_default()
+            .map_or_default(|s| s.lines().map(str::to_string).collect())
     }
 
     /// Poll the stub log until `pred` holds (or the deadline), then return

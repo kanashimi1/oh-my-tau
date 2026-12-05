@@ -1511,8 +1511,7 @@ fn fill_explicit_thinking(
     let efforts: Vec<&str> = obj
         .get("efforts")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
     let effort_map = if obj.get("effortMap").is_none() {
         merge_effort_map(spec, rule.effort_map.as_ref(), compat, &efforts)
     } else {

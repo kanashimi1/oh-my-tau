@@ -170,16 +170,14 @@ fn shared_socket_path(script: &Path, extra: &[PathBuf]) -> Option<PathBuf> {
             .join("run"),
     };
     let stamp = |p: &Path| {
-        std::fs::metadata(p)
-            .map(|m| {
-                let t = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                format!("{}:{t}", m.len())
-            })
-            .unwrap_or_default()
+        std::fs::metadata(p).map_or_default(|m| {
+            let t = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}:{t}", m.len())
+        })
     };
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let script = canon(script);
@@ -1083,14 +1081,12 @@ impl Extensions {
             *seen = Some((path, len));
         }
         let Ok(entries) = rt.entries() else { return };
-        let branch = omp_session::tree::leaf_id(&entries)
-            .map(|leaf| {
-                omp_session::tree::branch_path(&entries, leaf)
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<Value>>()
-            })
-            .unwrap_or_default();
+        let branch = omp_session::tree::leaf_id(&entries).map_or_default(|leaf| {
+            omp_session::tree::branch_path(&entries, leaf)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<Value>>()
+        });
         *self.live.branch.lock() = Some(Value::Array(branch));
     }
 
@@ -1779,7 +1775,7 @@ mod tests {
             custom.payload["content"][0]["text"].as_str(),
             Some("keep going")
         );
-        assert!(custom.payload["display"].as_bool() == Some(false));
+        assert_eq!(custom.payload["display"].as_bool(), Some(false));
         {
             let st = stop.lock();
             assert!(st.hook_active && st.continuations == 1);

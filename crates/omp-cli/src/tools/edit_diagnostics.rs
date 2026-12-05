@@ -138,13 +138,11 @@ fn record_recurrence(
 fn client_serves(client: &LspClient, path: &Path) -> bool {
     let ext = path
         .extension()
-        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
-        .unwrap_or_default();
+        .map_or_default(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
     let ext_no_dot = ext.trim_start_matches('.').to_string();
     let name = path
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|n| n.to_string_lossy().to_lowercase());
     client.config().file_types.iter().any(|ft| {
         let normalized = ft.to_lowercase();
         let no_dot = normalized.trim_start_matches('.').to_string();

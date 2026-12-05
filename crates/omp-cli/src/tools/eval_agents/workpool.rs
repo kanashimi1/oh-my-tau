@@ -697,14 +697,15 @@ mod tests {
         assert!(peek["batches"][1].get("output").is_none());
 
         // Settling is idempotent.
-        assert!(pool
-            .finish_turn(
+        assert_eq!(
+            pool.finish_turn(
                 starts[0].batch,
                 ItemStatus::Failed,
                 "x".to_string(),
                 &no_ids
-            )
-            .is_empty());
+            ),
+            [] as [TurnStart; 0]
+        );
         assert_eq!(pool.peek()["batches"][0]["status"], "completed");
 
         pool.finish_turn(
@@ -725,7 +726,10 @@ mod tests {
         assert_eq!(status["items"]["cancelled"], 1);
         assert_eq!(status["batches"], 3);
         assert_eq!(pool.peek()["pending"], 0);
-        assert!(status["agents"].as_array().unwrap().is_empty());
+        assert_eq!(
+            status["agents"].as_array().unwrap().as_slice(),
+            [] as [serde_json::Value; 0]
+        );
     }
 
     #[test]
@@ -746,7 +750,7 @@ mod tests {
             "ok".to_string(),
             &no_ids,
         );
-        assert!(next.is_empty());
+        assert_eq!(next, [] as [TurnStart; 0]);
         let status = pool.status();
         assert_eq!(status["closed"], true);
         assert_eq!(status["items"]["cancelled"], 2);
@@ -763,7 +767,10 @@ mod tests {
             .unwrap();
         let workers: Vec<&str> = starts.iter().map(|s| s.worker_id.as_str()).collect();
         assert_eq!(workers, ["r-1-2", "r-2"]);
-        assert!(pool.push(&[], &taken).unwrap().0.is_empty());
+        assert_eq!(
+            pool.push(&[], &taken).unwrap().0,
+            [] as [std::string::String; 0]
+        );
     }
 
     #[tokio::test]
@@ -945,10 +952,7 @@ mod tests {
         fn cancel(&self) -> bool {
             // The kill is requested but the run stays unresolved until
             // `release()` (a real child still has to be reaped).
-            if self.inner.cancelled.swap(true, Ordering::SeqCst) {
-                return false;
-            }
-            true
+            !self.inner.cancelled.swap(true, Ordering::SeqCst)
         }
 
         fn output_tokens(&self) -> u64 {

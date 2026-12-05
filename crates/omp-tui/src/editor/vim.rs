@@ -1615,7 +1615,7 @@ mod tests {
         send(&mut s, &b, "df");
         assert!(s.pending());
         let (_, cmds) = s.handle_key(key('z'), &b);
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
         assert!(!s.pending());
     }
 
@@ -1798,7 +1798,7 @@ mod tests {
         let mut s = VimState::new();
         send(&mut s, &b, "d");
         let (_, cmds) = s.handle_key(key('i'), &b);
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
         let (_, cmds) = s.handle_key(key('w'), &b);
         assert_eq!(
             cmds,
@@ -1868,7 +1868,7 @@ mod tests {
         let mut s = VimState::new();
         let cmds = send(&mut s, &b, "da{");
         // No braces in the buffer: nothing happens.
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
     }
 
     #[test]
@@ -1956,7 +1956,7 @@ mod tests {
         let mut s = VimState::new();
         send(&mut s, &b, "v");
         let (_, cmds) = s.handle_key(key('i'), &b);
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
         let (_, cmds) = s.handle_key(key('p'), &b);
         assert_eq!(
             cmds,
@@ -1991,7 +1991,7 @@ mod tests {
         assert_eq!(s.pending_text(), "d");
         let (consumed, cmds) = s.handle_key(esc(), &b);
         assert!(consumed);
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
         assert!(!s.pending());
         // Idle Normal mode: Escape is the app's interrupt, not ours.
         let (consumed, _) = s.handle_key(esc(), &b);
@@ -2035,7 +2035,7 @@ mod tests {
         s.mode = VimMode::Insert;
         let (consumed, cmds) = s.handle_key(key('x'), &b);
         assert!(!consumed);
-        assert!(cmds.is_empty());
+        assert_eq!(cmds, [] as [VimCommand; 0]);
     }
 
     #[test]

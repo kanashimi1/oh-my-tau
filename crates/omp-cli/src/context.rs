@@ -1057,8 +1057,7 @@ fn offload_block(m: &AgentMessage, idx: usize) -> Option<String> {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| *n > 0)
-        .map(|n| extractive_summary(&text, n))
-        .unwrap_or_default();
+        .map_or_default(|n| extractive_summary(&text, n));
     Some(format!(
         "[offloaded: {} chars of earlier content are NOT in your context; they are in the file {}. \
          Read them on demand with the eval tool, e.g. `ctx = open({:?}).read()` then \
@@ -1600,7 +1599,7 @@ mod tests {
             "stable slot bytes unchanged"
         );
         let rendered = wire_json(&after);
-        assert!(rendered.contains("PASS 12") && rendered.contains("old raw work") == false);
+        assert!(rendered.contains("PASS 12") && !rendered.contains("old raw work"));
         for message in &h[2..] {
             assert!(
                 after.iter().any(|m| wire_json(std::slice::from_ref(m))
@@ -1690,7 +1689,10 @@ mod tests {
             json!([{"op":"append","slot":"a","text":"x"},{"op":"evict","slot":"zz"}])
         )
         .is_err());
-        assert!(t.slots.is_empty());
+        assert_eq!(
+            t.slots,
+            [] as [(std::string::String, std::string::String); 0]
+        );
         for s in ["a", "b", "c"] {
             bad(&mut t, json!([{"op":"append","slot":s,"text":"x"}])).unwrap();
         }

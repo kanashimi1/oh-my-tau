@@ -296,7 +296,10 @@ mod tests {
             .collect();
         assert_eq!(got, ["orchestrate-notice"]);
         // Code spans do not trigger.
-        assert!(build("run `ultrathink`", &s, &all, None, 1).is_empty());
+        assert_eq!(
+            build("run `ultrathink`", &s, &all, None, 1),
+            [] as [pa_agent::types::AgentMessage; 0]
+        );
         // Disabled by setting.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -316,7 +319,10 @@ mod tests {
         )
         .unwrap();
         let off = omp_settings::Settings::load_from(None, dir.path());
-        assert!(build("orchestrate ultrathink", &off, &all, None, 1).is_empty());
+        assert_eq!(
+            build("orchestrate ultrathink", &off, &all, None, 1),
+            [] as [pa_agent::types::AgentMessage; 0]
+        );
     }
 
     #[test]

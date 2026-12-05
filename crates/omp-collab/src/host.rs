@@ -484,7 +484,7 @@ impl CollabHost {
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "anonymous".to_string());
         let mut participants = vec![json!({ "name": display_name, "role": "host" })];
-        for (_, p) in self.inner.peers.lock().iter() {
+        for p in self.inner.peers.lock().values() {
             let mut pj = json!({ "name": p.name, "role": "guest" });
             if !p.can_write {
                 pj["readOnly"] = Value::Bool(true);

@@ -557,7 +557,7 @@ mod tests {
         let rows = clean_welcome_lines("0.10.0", "Type `/` for commands", 100, &theme, 0.0);
         let t: Vec<String> = rows.iter().map(text).collect();
         assert_eq!(rows.len(), 6, "{t:#?}");
-        assert!(t[0].is_empty());
+        assert_eq!(t[0], "");
         assert_eq!(t[1], "     ▄▄▀▀▀▄▄   ");
         assert_eq!(t[2], "    ▀▀▀▀▀▀▀▀▀     OMT");
         assert_eq!(t[3], "  ▀▀▀▀▀▀▀▀▀▀▀▀▀   v0.10.0 · オー・マイ・タウ");

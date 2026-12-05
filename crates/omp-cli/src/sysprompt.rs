@@ -96,8 +96,7 @@ fn load_config(agent: &Path) -> PromptConfig {
 ///`os.release()`/`os.arch()`).
 pub fn environment_info() -> Vec<(String, String)> {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+        .map_or_default(|s| s.trim().to_string());
     let os = if release.is_empty() {
         std::env::consts::OS.to_string()
     } else {

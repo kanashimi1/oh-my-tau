@@ -189,7 +189,7 @@ impl Runtime {
             AgentEvent::ToolExecutionEnd { tool_name, .. } if tool_name == "ask" => {
                 let prev = self
                     .ask_blocked
-                    .fetch_update(
+                    .try_update(
                         std::sync::atomic::Ordering::SeqCst,
                         std::sync::atomic::Ordering::SeqCst,
                         |n| Some(n.saturating_sub(1)),

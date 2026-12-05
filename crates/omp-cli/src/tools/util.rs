@@ -630,14 +630,13 @@ pub fn cut_bytes(s: &str, max: usize) -> &str {
 /// Split `a;b;c` path lists like omp `toPathList` (semicolon-delimited).
 #[must_use]
 pub fn path_list(raw: Option<&str>) -> Vec<String> {
-    raw.map(|r| {
+    raw.map_or_default(|r| {
         r.split(';')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect()
     })
-    .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -358,7 +358,7 @@ mod tests {
         // Step 1: empty history. Steps 2-3: exactly one active unit each,
         // drawn from the recorded history.
         assert_eq!(backend.step_calls.len(), 3);
-        assert!(backend.step_calls[0].is_empty());
+        assert_eq!(backend.step_calls[0], [] as [std::string::String; 0]);
         for call in &backend.step_calls[1..] {
             assert_eq!(call.len(), 1, "budget B = 1 must cap active evidence");
         }
@@ -392,7 +392,10 @@ mod tests {
         assert_eq!(out.reason, StopReason::StepCap);
         assert_eq!(out.steps, 0);
         assert!(out.trajectory.is_empty());
-        assert!(backend.step_calls.is_empty());
+        assert_eq!(
+            backend.step_calls,
+            [] as [std::vec::Vec<std::string::String>; 0]
+        );
         assert_eq!(backend.answer_calls.len(), 1);
     }
 

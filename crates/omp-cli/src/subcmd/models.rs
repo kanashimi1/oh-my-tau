@@ -550,8 +550,7 @@ fn db_cache_models(db: &Path) -> Vec<(String, Vec<Value>)> {
     };
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map(|rows| rows.filter_map(std::result::Result::ok).collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|rows| rows.filter_map(std::result::Result::ok).collect::<Vec<_>>());
     rows.into_iter()
         .filter_map(|(id, json)| {
             serde_json::from_str::<Value>(&json)
@@ -1013,7 +1012,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             tmp.path().join("models.yml"),
-            r#"providers:
+            r"providers:
   zai:
     models:
       - id: glm-5.4
@@ -1028,7 +1027,7 @@ mod tests {
           defaultLevel: max
           efforts: [low, high, max]
           requiresEffort: true
-"#,
+",
         )
         .expect("write models.yml");
         let dir = omp_providers::AgentDir(tmp.path().to_path_buf());

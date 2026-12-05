@@ -139,7 +139,7 @@ impl State {
         )
     }
 
-    /// v2 state: render() plus `offload_match_pct` between `offload_reads` and `cache_hit_pct`.
+    /// v2 state: `render()` plus `offload_match_pct` between `offload_reads` and `cache_hit_pct`.
     /// The recall signal the offload index can compute but the raw excerpt does not expose;
     /// selected by `OMP_CONTEXT_STATE_V2=1` so v1 checkpoints keep their exact input format.
     #[must_use]
@@ -356,13 +356,11 @@ impl Policy {
             env("OMP_CONTEXT_STATE_V2").as_deref(),
             Some("1" | "true" | "yes")
         );
-        p.schedule = env("OMP_CONTEXT_POLICY_SCRIPT")
-            .map(|s| {
-                s.split(',')
-                    .filter_map(|t| t.trim().parse::<u8>().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+        p.schedule = env("OMP_CONTEXT_POLICY_SCRIPT").map_or_default(|s| {
+            s.split(',')
+                .filter_map(|t| t.trim().parse::<u8>().ok())
+                .collect()
+        });
         p.log = env("OMP_CONTEXT_POLICY_LOG").map(PathBuf::from);
         if p.kind == Kind::Laya {
             let ckpt = env("OMP_CONTEXT_LAYA_CKPT")
@@ -478,9 +476,9 @@ impl Policy {
             Kind::Laya => {
                 let a = self.laya_action(st);
                 // Actions are legal only when their public preconditions hold.
-                if a == Action::RlmOffload && st.largest_block_chars < OFFLOAD_MIN_CHARS {
-                    Action::Noop
-                } else if a == Action::RlmRecall && st.offloads_total == 0 {
+                if (a == Action::RlmOffload && st.largest_block_chars < OFFLOAD_MIN_CHARS)
+                    || (a == Action::RlmRecall && st.offloads_total == 0)
+                {
                     Action::Noop
                 } else {
                     a
@@ -662,13 +660,15 @@ mod tests {
 
     #[test]
     fn render_v2_adds_offload_match_pct_line() {
-        let mut s = State::default();
-        s.step = 2;
-        s.offloads_total = 1;
-        s.offload_reads = 3;
-        s.offload_match_pct = 75;
-        s.cache_hit_pct = 90;
-        s.excerpt = "read proj/mod_07.py".to_owned();
+        let s = State {
+            step: 2,
+            offloads_total: 1,
+            offload_reads: 3,
+            offload_match_pct: 75,
+            cache_hit_pct: 90,
+            excerpt: "read proj/mod_07.py".to_owned(),
+            ..State::default()
+        };
         let r = s.render_v2();
         assert!(r.contains("\noffload_reads: 3\noffload_match_pct: 75\ncache_hit_pct: 90\n"));
         assert!(r.ends_with("next_instruction: read proj/mod_07.py"));

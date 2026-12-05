@@ -136,12 +136,11 @@ impl SlashCommand {
         let aliases = v
             .get("aliases")
             .and_then(Value::as_array)
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let description = v
             .get("description")
             .and_then(Value::as_str)
@@ -1054,7 +1053,7 @@ fn get_fuzzy_file_suggestions(
             let is_dir = ft.is_dir()
                 || (ft.is_symlink() && std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()));
             let entry_rel = if rel.is_empty() {
-                name.clone()
+                name
             } else {
                 format!("{rel}/{name}")
             };
@@ -1105,7 +1104,7 @@ fn get_fuzzy_file_suggestions(
         suggestions.push(AutocompleteItem {
             value,
             label: format!("{entry_name}{}", if is_dir { "/" } else { "" }),
-            description: Some(display_path.clone()),
+            description: Some(display_path),
             icon_name: Some(if is_dir { "folder" } else { "file" }.to_string()),
             native_detail: (parent != "." && parent != "/").then_some(parent),
             ..AutocompleteItem::default()
@@ -1177,8 +1176,7 @@ impl Autocomplete {
         let commands = frame
             .get("commands")
             .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(SlashCommand::from_value).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(SlashCommand::from_value).collect());
         self.set_commands(commands);
     }
 
@@ -2043,7 +2041,7 @@ mod tests {
         assert!(!a.open);
         let (item, prefix) = a.take_confirmed().expect("confirmed");
         assert_eq!(prefix, "/");
-        assert!(!item.value.is_empty());
+        assert_ne!(item.value, "");
         assert!(a.take_confirmed().is_none());
     }
 
@@ -2227,7 +2225,7 @@ mod tests {
             .unwrap();
         let buf = terminal.backend().buffer();
         let blank: String = (0..60).map(|x| buf[(x, 11)].symbol()).collect();
-        assert!(blank.trim().is_empty());
+        assert_eq!(blank.trim(), "");
     }
 
     #[test]

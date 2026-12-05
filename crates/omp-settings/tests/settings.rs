@@ -55,9 +55,18 @@ fn defaults_come_from_ts() {
     );
     assert_eq!(settings.tier("openai"), Some(ServiceTier::None));
     assert_eq!(settings.tier("subagent"), Some(ServiceTier::Inherit));
-    assert!(settings.disabled_extensions().is_empty());
-    assert!(settings.disabled_providers().is_empty());
-    assert!(settings.workspace_additional_directories().is_empty());
+    assert_eq!(
+        settings.disabled_extensions(),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        settings.disabled_providers(),
+        [] as [std::string::String; 0]
+    );
+    assert_eq!(
+        settings.workspace_additional_directories(),
+        [] as [std::string::String; 0]
+    );
     assert!(!settings.images_urls_enabled());
     assert_eq!(
         settings.images_urls_backends(),

@@ -852,7 +852,7 @@ pub fn grep_with_cancel(
                         continue;
                     }
                     emitted = true;
-                    let suffix = tag.as_ref().map(|t| format!("#{t}")).unwrap_or_default();
+                    let suffix = tag.as_ref().map_or_default(|t| format!("#{t}"));
                     model.push(format!("{hashes} {}{suffix}", e.name));
                     display.push(format!("{hashes} {}{suffix}", e.name));
                     model.extend(lines.iter().cloned());

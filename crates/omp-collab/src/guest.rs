@@ -2428,7 +2428,10 @@ mod tests {
         {
             let script = script.lock();
             assert!(script.prompts.is_empty(), "no prompt reached the host");
-            assert!(script.ui_responses.is_empty());
+            assert_eq!(
+                script.ui_responses,
+                [] as [(u64, std::option::Option<serde_json::Value>); 0]
+            );
         }
 
         // The host's targeted refusal (defensive path) surfaces as an Error
@@ -2610,7 +2613,7 @@ mod tests {
             .expect("guest joins");
         let sync = next_synced(&mut stream, &mut Vec::new()).await;
         assert!(!sync.is_resync);
-        assert!(sync.snapshot.entries.is_empty());
+        assert_eq!(sync.snapshot.entries, [] as [serde_json::Value; 0]);
         assert_eq!(sync.agents.len(), 1);
         host_task.abort();
         relay.stop();

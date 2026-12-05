@@ -420,11 +420,11 @@ mod tests {
         let err = edit(&env, &json!({"input": "[f.txt#0000]\nPUT 1.=1:\n+x\n"}))
             .await
             .unwrap_err();
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
         let err = edit(&env, &json!({"input": "this is not hashline"}))
             .await
             .unwrap_err();
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
         assert_eq!(
             std::fs::read_to_string(dir.path().join("f.txt")).unwrap(),
             "a\nb\n"
@@ -450,7 +450,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
     }
 
     #[tokio::test]

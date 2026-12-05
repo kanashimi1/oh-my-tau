@@ -534,7 +534,7 @@ async fn hook_points_map_to_pa_agent() {
     let out = (hooks.transform_context())(msgs, AbortSignal::never())
         .await
         .unwrap();
-    assert!(out.is_empty());
+    assert_eq!(out, [] as [pa_agent::types::AgentMessage; 0]);
     host.shutdown().await.unwrap();
 }
 

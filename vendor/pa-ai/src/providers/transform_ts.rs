@@ -185,8 +185,7 @@ fn render_demoted_thinking(model_id: &str, text: &str) -> String {
         return String::new();
     }
     let class = crate::compat::taxonomy::classify_model(crate::compat::rules(), "", model_id, true)
-        .map(|i| i.class)
-        .unwrap_or_default();
+        .map_or_default(|i| i.class);
     match class.as_str() {
         "anthropic" => text.to_string(),
         _ => format!("<think>\n{text}\n</think>"),

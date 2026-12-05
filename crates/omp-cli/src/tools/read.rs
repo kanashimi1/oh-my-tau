@@ -584,7 +584,7 @@ fn read_windowed_file(
     } else {
         Some(selector_windows(sel, 0, default_lines, hash_lines).1)
     };
-    let wanted = planned.as_deref().map(wanted_lines).unwrap_or_default();
+    let wanted = planned.as_deref().map_or_default(wanted_lines);
     let mut selected = BTreeMap::new();
     let mut hasher = Xxh32::new(0);
     let total = scan_file_lines(

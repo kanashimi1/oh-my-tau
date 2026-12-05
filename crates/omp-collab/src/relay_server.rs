@@ -1043,8 +1043,7 @@ mod tests {
         let body = buf
             .windows(4)
             .position(|w| w == b"\r\n\r\n")
-            .map(|pos| buf[pos + 4..].to_vec())
-            .unwrap_or_default();
+            .map_or_default(|pos| buf[pos + 4..].to_vec());
         (status, content_type, body)
     }
 }

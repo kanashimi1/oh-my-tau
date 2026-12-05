@@ -502,8 +502,7 @@ fn cmp_model(a: &ModelEntry, b: &ModelEntry) -> std::cmp::Ordering {
     let date = |id: &str| -> String {
         id.rsplit_once('-')
             .filter(|(_, d)| d.len() == 8 && d.chars().all(|c| c.is_ascii_digit()))
-            .map(|(_, d)| d.to_owned())
-            .unwrap_or_default()
+            .map_or_default(|(_, d)| d.to_owned())
     };
     locale_cmp(&a.provider, &b.provider)
         .then_with(|| {
@@ -1443,8 +1442,7 @@ impl ModelPicker {
         let ctx = m
             .context_window
             .filter(|c| *c > 0)
-            .map(|c| format!("{} ◫", format_number(c)))
-            .unwrap_or_default();
+            .map_or_default(|c| format!("{} ◫", format_number(c)));
         let cost = cost_pair(m);
         let mut cols: Vec<(String, usize)> = Vec::new();
         if ctx_w > 0 {
@@ -1604,8 +1602,7 @@ impl ModelPicker {
                     let ctx = m
                         .context_window
                         .filter(|c| *c > 0)
-                        .map(|c| format!("{} ◫", format_number(c)))
-                        .unwrap_or_default();
+                        .map_or_default(|c| format!("{} ◫", format_number(c)));
                     ctx_w = ctx_w.max(width(&ctx));
                     cost_w = cost_w.max(width(&cost_pair(m)));
                 }
@@ -2213,7 +2210,7 @@ mod tests {
         let mut p = picker();
         p.handle_key(ch('g'));
         assert!(p.handle_key(key(KeyCode::Esc)).consumed());
-        assert!(p.query.is_empty());
+        assert_eq!(p.query, "");
         assert!(!p.handle_key(key(KeyCode::Esc)).consumed());
     }
 

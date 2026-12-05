@@ -563,7 +563,7 @@ mod tests {
     fn every_builtin_theme_loads() {
         for (name, _) in BUILTIN {
             let t = load_loaded(name).unwrap_or_else(|e| panic!("builtin theme {name}: {e}"));
-            assert!(!t.color_hex("accent").unwrap_or_default().is_empty());
+            assert_ne!(t.color_hex("accent").unwrap_or_default(), "");
         }
     }
 

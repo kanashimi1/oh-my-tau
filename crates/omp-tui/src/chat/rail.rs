@@ -407,14 +407,12 @@ pub fn restyle(
         }
         true
     });
-    let suffix: Vec<(char, Style)> = wall
-        .map(|w| {
-            format!(" · {w}")
-                .chars()
-                .map(|c| (c, dim_style(theme)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let suffix: Vec<(char, Style)> = wall.map_or_default(|w| {
+        format!(" · {w}")
+            .chars()
+            .map(|c| (c, dim_style(theme)))
+            .collect()
+    });
     let title_text: String = title.iter().map(|(c, _)| *c).collect();
     let title_text = if title_text.is_empty() {
         pretty_name(tool)

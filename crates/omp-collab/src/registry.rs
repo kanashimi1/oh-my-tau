@@ -1331,7 +1331,7 @@ pub async fn resolve_collab_host_link(
 }
 
 #[cfg(all(test, unix))]
-#[allow(clippy::disallowed_methods)] // tests: throwaway runtimes drive async code
+#[allow(clippy::disallowed_methods, clippy::expect_used)] // Test runtimes and contextual assertions.
 mod tests {
     use std::collections::{HashMap, HashSet};
 
@@ -1961,7 +1961,7 @@ mod tests {
         let listed = list_collab_hosts(Some(&list_opts(dir, 1_000)))
             .await
             .expect("list");
-        assert!(listed.is_empty());
+        assert_eq!(listed, [] as [CollabHostSnapshot; 0]);
         assert!(!dir.join("a.json").exists());
         assert!(!dir.join("b.json").exists());
         // A malformed record prunes only its metadata file, never a socket it
@@ -2039,7 +2039,7 @@ mod tests {
         let listed = list_collab_hosts(Some(&list_opts(dir, 300)))
             .await
             .expect("list");
-        assert!(listed.is_empty());
+        assert_eq!(listed, [] as [CollabHostSnapshot; 0]);
         assert!(dir.join("slow.json").exists(), "skip must not prune");
         assert!(
             started.elapsed() >= Duration::from_millis(290),
@@ -2539,7 +2539,7 @@ mod tests {
         let listed = list_collab_hosts(Some(&list_opts(dir, 1_000)))
             .await
             .expect("list");
-        assert!(listed.is_empty());
+        assert_eq!(listed, [] as [CollabHostSnapshot; 0]);
 
         // Dropping without close() also withdraws — the Rust stand-in for the
         // TS process-exit hook (registry.ts:513).
@@ -2747,6 +2747,6 @@ mod tests {
         let listed = list_collab_hosts(Some(&list_opts(&tmp.path().join("absent"), 1_000)))
             .await
             .expect("empty, not error");
-        assert!(listed.is_empty());
+        assert_eq!(listed, [] as [CollabHostSnapshot; 0]);
     }
 }

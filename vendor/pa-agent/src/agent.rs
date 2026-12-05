@@ -1796,7 +1796,7 @@ mod tests {
     #[tokio::test]
     async fn derived_state_revisions_cover_prompt_and_transcript_mutations() {
         let agent = Agent::new(AgentOptions::default());
-        let (_, prompt0) = agent
+        let ((), prompt0) = agent
             .with_prompt_revision(|_, _, revision| ((), revision))
             .await;
         let messages0 = agent.with_messages_revision(|_, revision| revision).await;
@@ -1812,7 +1812,7 @@ mod tests {
             .await;
         let messages2 = agent.with_messages_revision(|_, revision| revision).await;
         assert_eq!(messages2, messages1 + 1);
-        agent.mutate_messages(|messages| messages.clear()).await;
+        agent.mutate_messages(std::vec::Vec::clear).await;
         let messages3 = agent.with_messages_revision(|_, revision| revision).await;
         assert_eq!(messages3, messages2 + 1);
     }

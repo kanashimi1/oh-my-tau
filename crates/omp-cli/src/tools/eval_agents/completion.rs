@@ -179,7 +179,6 @@ pub(super) async fn execute_completion(
         if response.stop_reason == StopReason::Error {
             let message = response
                 .error_message
-                .clone()
                 .unwrap_or_else(|| "completion() request failed.".to_string());
             last_error = Some(message.clone());
             if index + 1 >= candidates.len() {

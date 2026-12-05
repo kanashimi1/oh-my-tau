@@ -99,7 +99,7 @@ fn output_sink_receives_stdout_and_result_without_retaining_output() {
         chunks.lock().expect("chunks").concat(),
         "before\n\"sink-result\"\n"
     );
-    assert!(result.output.is_empty());
+    assert_eq!(result.output, "");
     k.shutdown();
 }
 

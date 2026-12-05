@@ -826,6 +826,7 @@ static PRINTED_COMMAND_OUTPUT: std::sync::atomic::AtomicBool =
 /// Print-mode run: extension lifecycle hook points, optional session resume
 /// (`--resume`/`--continue`/`--fork`), then the single prompt.
 #[allow(clippy::too_many_arguments)] // print-mode run context; mirrors omp's runPrint signature
+#[allow(clippy::too_many_lines)]
 async fn run_print(
     agent: pa_agent::agent::Agent,
     target: agent::Target,

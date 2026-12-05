@@ -233,8 +233,7 @@ pub fn parse_frame(frame: &Value) -> AppEvent {
             models: frame
                 .get("models")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(parse_model_entry).collect())
-                .unwrap_or_default(),
+                .map_or_default(|a| a.iter().filter_map(parse_model_entry).collect()),
         },
         _ => AppEvent::Unknown(frame.clone()),
     }
@@ -318,12 +317,11 @@ fn string_list(frame: &Value, key: &str) -> Vec<String> {
     frame
         .get(key)
         .and_then(Value::as_array)
-        .map(|arr| {
+        .map_or_default(|arr| {
             arr.iter()
                 .filter_map(|v| v.as_str().map(std::string::ToString::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

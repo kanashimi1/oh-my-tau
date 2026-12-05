@@ -370,8 +370,7 @@ async fn usage_reset(rt: &Runtime, rest: &str) -> Outcome {
             outcome
                 .reason
                 .as_deref()
-                .map(|r| format!(" — {r}"))
-                .unwrap_or_default()
+                .map_or_default(|r| format!(" — {r}"))
         ),
         "already_redeemed" => "That reset credit was already redeemed.".to_string(),
         "nothing_to_reset" => "No window is currently limited; nothing to reset.".to_string(),
@@ -382,8 +381,7 @@ async fn usage_reset(rt: &Runtime, rest: &str) -> Outcome {
             outcome
                 .reason
                 .as_deref()
-                .map(|r| format!(" {r}"))
-                .unwrap_or_default()
+                .map_or_default(|r| format!(" {r}"))
         ),
     };
     output(rt, &message);

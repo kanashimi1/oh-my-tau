@@ -793,13 +793,12 @@ pub async fn answer(
             let options = params
                 .get("options")
                 .and_then(Value::as_array)
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             Ok(responder
                 .ui_select(s("title"), options)
                 .await
@@ -837,13 +836,12 @@ pub async fn answer(
             let names = params
                 .get("names")
                 .and_then(Value::as_array)
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             responder
                 .set_active_tools(names)
                 .await

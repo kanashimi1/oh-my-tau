@@ -132,8 +132,7 @@ fn discover_chrome() -> Option<PathBuf> {
 fn temp_stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default()
+        .map_or_default(|d| d.as_nanos())
 }
 
 /// One CDP request/response over a fresh websocket connection.
@@ -465,6 +464,7 @@ mod tests {
         assert_eq!(SHOT_TOOLS[2].0, "gnome-screenshot");
     }
 
+    #[allow(clippy::disallowed_methods)] // Tokio drives this async test on its own runtime.
     #[tokio::test]
     async fn browser_usage_errors() {
         assert!(run_browser("").await.unwrap_err().contains("usage"));

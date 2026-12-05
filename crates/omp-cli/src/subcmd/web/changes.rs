@@ -76,9 +76,7 @@ fn git_diff_ok(cwd: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn is_repo(cwd: &Path) -> bool {
-    git(cwd, &["rev-parse", "--is-inside-work-tree"])
-        .map(|s| s.trim() == "true")
-        .unwrap_or(false)
+    git(cwd, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|s| s.trim() == "true")
 }
 
 /// Porcelain v1 with `-z`: entries are `XY <path>\0`, renames carry the
@@ -108,7 +106,7 @@ fn changed_files(cwd: &Path) -> Result<Vec<Value>> {
         let code = if untracked {
             "?".to_owned()
         } else {
-            format!("{}{}", x, y).trim().to_owned()
+            format!("{x}{y}").trim().to_owned()
         };
         let label = if untracked {
             "untracked".to_owned()
@@ -130,7 +128,7 @@ fn changed_files(cwd: &Path) -> Result<Vec<Value>> {
             .ok()
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64);
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         out.push(json!({
             "path": path,
             "abs": cwd.join(&path),
@@ -248,18 +246,16 @@ fn backup_root() -> Result<PathBuf> {
     Ok(home.join(".local/share/omp-web/changes-checkpoints"))
 }
 
-fn now_ms() -> u128 {
+fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn new_checkpoint_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_nanos());
     format!("cp-{nanos:x}")
 }
 
@@ -306,7 +302,7 @@ fn checkpoint_one(repo: &Path, rel: &str, abs: &Path, note: &str) -> Result<(Str
         .flatten()
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64);
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     let entry = json!({
         "path": rel,
         "abs": abs,
@@ -319,7 +315,7 @@ fn checkpoint_one(repo: &Path, rel: &str, abs: &Path, note: &str) -> Result<(Str
         &dir,
         &json!({
             "id": id,
-            "createdMs": now_ms() as u64,
+            "createdMs": now_ms(),
             "note": note,
             "files": [entry],
         }),
@@ -340,7 +336,7 @@ async fn get_changes(req: Request<Incoming>) -> Response<Body> {
         Err(e) => return error(StatusCode::BAD_REQUEST, &format!("{e:#}")),
     };
     let one = query_param(&req, "path");
-    let res = tokio::task::spawn_blocking(move || list_or_diff(cwd, one)).await;
+    let res = tokio::task::spawn_blocking(move || list_or_diff(&cwd, one.as_deref())).await;
     match res {
         Ok(Ok(v)) => json_response(StatusCode::OK, &v),
         Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
@@ -348,8 +344,8 @@ async fn get_changes(req: Request<Incoming>) -> Response<Body> {
     }
 }
 
-fn list_or_diff(cwd: PathBuf, one: Option<String>) -> Result<Value> {
-    let repo = repo_root(&cwd).context("cwd does not exist")?;
+fn list_or_diff(cwd: &Path, one: Option<&str>) -> Result<Value> {
+    let repo = repo_root(cwd).context("cwd does not exist")?;
     if !is_repo(&repo) {
         bail!("not a git repository: {}", repo.display());
     }
@@ -361,14 +357,14 @@ fn list_or_diff(cwd: PathBuf, one: Option<String>) -> Result<Value> {
         Some(rel) => {
             let entry = changed_files(&repo)?
                 .into_iter()
-                .find(|f| f.get("path").and_then(Value::as_str) == Some(rel.as_str()));
+                .find(|f| f.get("path").and_then(Value::as_str) == Some(rel));
             let untracked = entry
                 .as_ref()
                 .and_then(|f| f.get("untracked"))
                 .and_then(Value::as_bool)
-                .unwrap_or_else(|| !repo.join(&rel).exists() || !tracked(&repo, &rel));
-            let abs = safe_join(&repo, &rel)?;
-            let mut v = file_diff(&repo, &rel, &abs, untracked)?;
+                .unwrap_or_else(|| !repo.join(rel).exists() || !tracked(&repo, rel));
+            let abs = safe_join(&repo, rel)?;
+            let mut v = file_diff(&repo, rel, &abs, untracked)?;
             if let (Some(obj), Some(e)) = (v.as_object_mut(), entry) {
                 obj.insert("file".into(), e);
             }
@@ -378,9 +374,7 @@ fn list_or_diff(cwd: PathBuf, one: Option<String>) -> Result<Value> {
 }
 
 fn tracked(repo: &Path, rel: &str) -> bool {
-    git(repo, &["ls-files", "--", rel])
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
+    git(repo, &["ls-files", "--", rel]).is_ok_and(|s| !s.trim().is_empty())
 }
 
 async fn checkpoint(req: Request<Incoming>) -> Response<Body> {
@@ -445,9 +439,8 @@ fn do_revert(body: &Value) -> Result<Value> {
     let mut reverted = Vec::new();
     let mut refused = Vec::new();
     for path in paths {
-        let rel = match path.as_str().filter(|p| !p.is_empty()) {
-            Some(rel) => rel,
-            None => continue,
+        let Some(rel) = path.as_str().filter(|p| !p.is_empty()) else {
+            continue;
         };
         if safe_join(&repo, rel).is_err() {
             refused.push(rel.to_owned());

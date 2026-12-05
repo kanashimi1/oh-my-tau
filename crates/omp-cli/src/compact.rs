@@ -2042,9 +2042,7 @@ mod tests {
         w.append_message(
             &mk(
                 "user",
-                json!(format!(
-                    "log archived at /h/obs/20261117/ab12cd34.bin; path=/tmp/state.json"
-                )),
+                json!("log archived at /h/obs/20261117/ab12cd34.bin; path=/tmp/state.json"),
             ),
             TS,
         )

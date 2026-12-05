@@ -424,7 +424,7 @@ pub fn ast_edit_with_cancel(
         }
         // Replay one rule at a time: the first match on the working text gives
         // a line/column-accurate anchor for the `-`/`+` preview rows.
-        let mut work = source.clone();
+        let mut work = source;
         let mut file_replacements = 0u64;
         let mut anchors: Vec<(usize, usize, String, String)> = Vec::new();
         for (rule, (pattern_text, _)) in compiled.iter().zip(rules.iter()) {

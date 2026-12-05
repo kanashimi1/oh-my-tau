@@ -647,7 +647,6 @@ impl ContextMessages {
     }
 
     /// Messages in order.
-    #[must_use]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &AgentMessage> + '_ {
         self.segments
             .iter()
@@ -926,7 +925,7 @@ mod context_messages_tests {
         assert_eq!(texts(&b), before);
         assert_eq!(a.len(), 4);
         assert_eq!(a.to_vec().len(), 4);
-        assert!(a.segments.is_empty());
+        assert_eq!(a.segments, [] as [Arc<std::vec::Vec<AgentMessage>>; 0]);
         // Unshared single segment collapses without copying.
         let mut c: ContextMessages = vec![AgentMessage::user("z")].into();
         c.freeze();

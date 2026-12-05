@@ -515,7 +515,7 @@ impl AskTool {
         mut navigation: Navigation,
     ) -> Result<Selection> {
         let multi = question.multi.unwrap_or(false);
-        let mut selected: Vec<String> = previous.map(|p| p.selected.clone()).unwrap_or_default();
+        let mut selected: Vec<String> = previous.map_or_default(|p| p.selected.clone());
         let mut custom: Option<String> = previous.and_then(|p| p.custom.clone());
         let base_prompt = match navigation.progress.take() {
             Some(progress) => format!("{} ({progress})", question.question),

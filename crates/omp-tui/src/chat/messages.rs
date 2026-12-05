@@ -2211,7 +2211,7 @@ mod tests {
         let ChatKind::ReadGroup(g) = &last.kind else {
             panic!("usage should attach under the read group, got {last:?}");
         };
-        assert!(g.usages.is_empty()); // no usage in the message; group still last
+        assert_eq!(g.usages, [] as [(std::string::String, Usage); 0]); // no usage in the message; group still last
     }
 
     fn usage_on() -> Messages {
@@ -2631,16 +2631,25 @@ mod tests {
         let mut m = Messages::new();
         m.push_user("hi");
         let rows = m.take_committed_rows(80);
-        assert!(!rows.is_empty());
+        assert_ne!(rows, [] as [ratatui::prelude::Line<'_>; 0]);
         assert!(rows.iter().any(|r| r.to_string().contains("hi")));
         // Nothing new: no rows.
-        assert!(m.take_committed_rows(80).is_empty());
+        assert_eq!(
+            m.take_committed_rows(80),
+            [] as [ratatui::prelude::Line<'_>; 0]
+        );
         // Streaming entry is not committed until settled.
         m.apply(&AppEvent::AgentStart);
         m.apply(&msg_update("working"));
-        assert!(m.take_committed_rows(80).is_empty());
+        assert_eq!(
+            m.take_committed_rows(80),
+            [] as [ratatui::prelude::Line<'_>; 0]
+        );
         m.apply(&msg_end("working"));
-        assert!(!m.take_committed_rows(80).is_empty());
+        assert_ne!(
+            m.take_committed_rows(80),
+            [] as [ratatui::prelude::Line<'_>; 0]
+        );
     }
 
     #[test]
@@ -2654,7 +2663,10 @@ mod tests {
         assert!(rows.iter().any(|r| r.to_string().contains("two")));
         // Live tail not committed; finished prefix is.
         assert_eq!(m.committed, m.finished_len());
-        assert!(m.take_committed_rows(80).is_empty());
+        assert_eq!(
+            m.take_committed_rows(80),
+            [] as [ratatui::prelude::Line<'_>; 0]
+        );
     }
 
     #[test]

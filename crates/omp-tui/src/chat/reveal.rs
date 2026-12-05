@@ -647,7 +647,7 @@ mod tests {
         assert_eq!(streaming_string_keys("write"), &["content"]);
         assert_eq!(streaming_string_keys("edit"), &["input", "_input"]);
         assert_eq!(streaming_string_keys("eval"), &["code"]);
-        assert!(streaming_string_keys("bash").is_empty());
+        assert_eq!(streaming_string_keys("bash"), [] as [&str; 0]);
     }
 
     #[test]
@@ -660,6 +660,9 @@ mod tests {
             hidden: true,
             ..ThinkingDisplay::default()
         };
-        assert!(visible_blocks(&[(None, raw)], &hidden).is_empty());
+        assert_eq!(
+            visible_blocks(&[(None, raw)], &hidden),
+            [] as [RevealBlock; 0]
+        );
     }
 }

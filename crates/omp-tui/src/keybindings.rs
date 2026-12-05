@@ -560,7 +560,7 @@ mod tests {
         user.insert("app.exit".into(), Vec::new());
         let km = KeybindingsManager::new(user);
         assert!(!km.matches_event(&ev(KeyCode::Char('d'), CtMods::CONTROL), "app.exit"));
-        assert!(km.get_keys("app.exit").is_empty());
+        assert_eq!(km.get_keys("app.exit"), [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -571,7 +571,7 @@ mod tests {
         let km = KeybindingsManager::new(user);
         assert_eq!(km.get_conflicts().len(), 1);
         assert_eq!(km.get_conflicts()[0].key, "ctrl+q");
-        assert!(km.get_conflicts()[0].bindings.len() == 2);
+        assert_eq!(km.get_conflicts()[0].bindings.len(), 2);
     }
 
     #[test]
@@ -579,8 +579,11 @@ mod tests {
         let mut user = UserBindings::new();
         user.insert("app.nonexistent".into(), vec!["ctrl+q".into()]);
         let km = KeybindingsManager::new(user);
-        assert!(km.get_conflicts().is_empty());
-        assert!(km.get_keys("app.nonexistent").is_empty());
+        assert_eq!(km.get_conflicts(), []);
+        assert_eq!(
+            km.get_keys("app.nonexistent"),
+            [] as [std::string::String; 0]
+        );
     }
 
     // ---- yml loader -------------------------------------------------------

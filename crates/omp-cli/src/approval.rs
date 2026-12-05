@@ -640,9 +640,7 @@ pub fn tool_decision(name: &str, args: &Value, settings: &omp_settings::Settings
             _ => Decision::tier(Tier::Write),
         },
         "lsp" => {
-            let action = str_arg(args, "action")
-                .map(str::to_lowercase)
-                .unwrap_or_default();
+            let action = str_arg(args, "action").map_or_default(str::to_lowercase);
             Decision::tier(if LSP_READONLY_ACTIONS.contains(&action.as_str()) {
                 Tier::Read
             } else {
@@ -937,7 +935,7 @@ impl Gate {
             let b = self.binding.lock();
             (b.rt.as_ref().and_then(Weak::upgrade), b.has_ui)
         };
-        let session_id = rt.as_ref().map(|r| r.session_id()).unwrap_or_default();
+        let session_id = rt.as_ref().map_or_default(|r| r.session_id());
         let observed = self.ext.as_ref().filter(|e| {
             e.host.has_handlers("tool_approval_requested")
                 || e.host.has_handlers("tool_approval_resolved")

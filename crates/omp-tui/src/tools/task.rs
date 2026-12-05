@@ -585,7 +585,7 @@ fn render_task_call_lines(args: Option<&Value>, theme: &Theme) -> Vec<Vec<Span<'
     let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
     let view = TaskParamsView::from_value(args);
     let name = view.name.as_deref().unwrap_or("").trim();
-    let brief = view.task.as_ref().map(task_first_line).unwrap_or_default();
+    let brief = view.task.as_ref().map_or_default(task_first_line);
     if !name.is_empty() || !brief.is_empty() {
         let mut spans = vec![bullet.clone()];
         spans.push(Span::styled(
@@ -630,7 +630,7 @@ fn render_task_call_lines(args: Option<&Value>, theme: &Theme) -> Vec<Vec<Span<'
                     .fg(theme.color("accent"))
                     .add_modifier(Modifier::BOLD),
             ));
-            let brief = item.task.as_ref().map(task_first_line).unwrap_or_default();
+            let brief = item.task.as_ref().map_or_default(task_first_line);
             if !brief.is_empty() {
                 spans.push(Span::raw(": "));
                 spans.push(Span::styled(
@@ -829,8 +829,7 @@ pub fn render_agent_tree_row(row: &AgentTreeRow, theme: &Theme) -> AgentRowRende
     let model = row
         .model
         .as_deref()
-        .map(|m| truncate_to_width(m, 24, "…"))
-        .unwrap_or_default();
+        .map_or_default(|m| truncate_to_width(m, 24, "…"));
     let model_lead_width = if model.is_empty() {
         0
     } else {
@@ -1618,8 +1617,7 @@ fn render_agent_result_lines(
         .resolved_model_identity
         .clone()
         .or_else(|| result.resolved_model.clone())
-        .map(|m| truncate_to_width(&m, 24, "…"))
-        .unwrap_or_default();
+        .map_or_default(|m| truncate_to_width(&m, 24, "…"));
     if !model.is_empty() {
         spans.push(Span::styled(
             model,

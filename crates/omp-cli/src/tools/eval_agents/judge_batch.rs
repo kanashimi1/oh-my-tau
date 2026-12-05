@@ -314,8 +314,7 @@ pub(super) async fn run_judge_batch_op(args: &Value, ctx: &OpCtx) -> Result<Valu
                 if let Some(answers) = &item.answers {
                     let key = serde_json::to_string(&item.key)
                         .ok()
-                        .map(|key| key.trim_matches('"').to_string())
-                        .unwrap_or_default();
+                        .map_or_default(|key| key.trim_matches('"').to_string());
                     results.insert(key, Value::Object(answers.clone()));
                 }
             }
@@ -329,8 +328,7 @@ pub(super) async fn run_judge_batch_op(args: &Value, ctx: &OpCtx) -> Result<Valu
                 if let Some(error) = &item.error {
                     let key = serde_json::to_string(&item.key)
                         .ok()
-                        .map(|key| key.trim_matches('"').to_string())
-                        .unwrap_or_default();
+                        .map_or_default(|key| key.trim_matches('"').to_string());
                     failed.insert(key, Value::String(error.clone()));
                 }
             }

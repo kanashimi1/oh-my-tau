@@ -50,7 +50,7 @@ async fn queued_send_flushes_before_close() {
         tokio::select! {
             ev = guest_events.next() => match ev {
                 Some(RelayEvent::Opened) => guest_opened = true,
-                Some(RelayEvent::Binary(data)) => guest_frames.push(data.clone()),
+                Some(RelayEvent::Binary(data)) => guest_frames.push(data),
                 Some(RelayEvent::Closed { code, reason, .. }) => {
                     guest_closed = Some(format!("{code}:{reason}"));
                     break;

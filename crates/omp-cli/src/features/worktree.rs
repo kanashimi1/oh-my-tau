@@ -347,7 +347,7 @@ async fn spawn_child(
     let pid = child.id();
     if let Ok(mut v) = slots.lock() {
         if let Some(s) = v.get_mut(idx) {
-            s.detail = pid.map(|p| format!("pid {p}")).unwrap_or_default();
+            s.detail = pid.map_or_default(|p| format!("pid {p}"));
         }
     }
     let mut child = child;

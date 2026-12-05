@@ -184,7 +184,8 @@ impl CollabController {
     #[allow(
         clippy::disallowed_methods, // dedicated thread with its own scratch runtime (pre-existing pattern)
         clippy::too_many_lines,     // start/reuse/replace room dispatch; splitting hurts readability
-        clippy::unused_async
+        clippy::unused_async,
+        clippy::unused_async_trait_impl
     )]
     pub async fn start_host(&self, options: CollabStartOptions) -> Result<Arc<CollabHost>> {
         if self.shutdown.load(Ordering::SeqCst) {
@@ -571,8 +572,8 @@ mod tests {
             Some(ctl.instance_id().to_string())
         );
         let links = ctl.links().expect("links stored after start");
-        assert!(!links.full_link.is_empty());
-        assert!(!links.web_link.is_empty());
+        assert_ne!(links.full_link, "");
+        assert_ne!(links.web_link, "");
         let web = ctl.web_link().unwrap();
         assert!(web.contains("/r/"));
         assert_eq!(ctl.generation(), 1);

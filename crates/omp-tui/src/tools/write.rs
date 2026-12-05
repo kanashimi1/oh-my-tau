@@ -241,7 +241,7 @@ pub fn build_card_lines(
             }
         }
         Phase::Error => {
-            let text = result.map(result_text).unwrap_or_default();
+            let text = result.map_or_default(result_text);
             if text.is_empty() {
                 vec![Line::from(Span::styled(
                     "  Unknown error",

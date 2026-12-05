@@ -274,10 +274,7 @@ async fn login_command(provider: Option<&str>) -> Result<(), String> {
     })
     .await;
 
-    let who = identity
-        .describe()
-        .map(|w| format!(" as {w}"))
-        .unwrap_or_default();
+    let who = identity.describe().map_or_default(|w| format!(" as {w}"));
     print!("{}", green(&format!("\nLogged in to {name}{who}\n")));
     print!("{}", dim(&format!("{}\n", target.saved_line())));
     Ok(())

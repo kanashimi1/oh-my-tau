@@ -500,7 +500,7 @@ mod tests {
             model_candidates("zai/glm-5.3-flash:high"),
             ["zai/glm-5.3-flash:high".to_string()]
         );
-        assert!(model_candidates("  ,  ,").is_empty());
+        assert_eq!(model_candidates("  ,  ,"), [] as [std::string::String; 0]);
     }
 
     /// A role alias keeps its `:level` suffix and drops the `@` marker

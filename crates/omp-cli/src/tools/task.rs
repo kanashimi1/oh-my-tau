@@ -1412,7 +1412,7 @@ mod tests {
         let s = schema();
         let props = s["properties"].as_object().unwrap();
         assert_eq!(props.len(), 3);
-        assert!(props["context"]["type"] == "string");
+        assert_eq!(props["context"]["type"], "string");
         assert!(props["tasks"]["items"]["required"]
             .as_array()
             .unwrap()
@@ -1921,9 +1921,10 @@ stdin.readline()
             let body = git_in(&repo, &["log", "-1", "--format=%B"]);
             assert!(body.contains("Agent: wt-1"), "{body}");
             assert!(!wt_path.exists(), "worktree removed after the merge");
-            assert!(git_in(&repo, &["branch", "--list", "agent/wt-1"])
-                .trim()
-                .is_empty());
+            assert_eq!(
+                git_in(&repo, &["branch", "--list", "agent/wt-1"]).trim(),
+                ""
+            );
             assert_eq!(
                 std::fs::read_to_string(repo.join("leftover.txt")).unwrap(),
                 "uncommitted\n",

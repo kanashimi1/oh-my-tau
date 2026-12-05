@@ -423,6 +423,7 @@ fn parse_int_prefix(raw: &str) -> Option<i64> {
     digits[..end].parse::<i64>().ok().map(|n| sign * n)
 }
 
+#[allow(clippy::result_large_err)] // Keep HTTP error responses directly returnable by callers.
 async fn read_json(
     req: Request<Incoming>,
     allow_empty: bool,

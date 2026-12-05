@@ -541,7 +541,7 @@ pub async fn bash(
         let mut lines = vec![format!(
             "{name}: {}{}{}",
             outcome.state.as_str(),
-            outcome.pid.map(|p| format!(" pid={p}")).unwrap_or_default(),
+            outcome.pid.map_or_default(|p| format!(" pid={p}")),
             if outcome.ready { " ready" } else { "" }
         )];
         if outcome.timed_out {

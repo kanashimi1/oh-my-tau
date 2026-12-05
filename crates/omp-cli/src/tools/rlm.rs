@@ -52,9 +52,7 @@ static CHECKPOINT: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub fn set_hypercode(active: bool, cwd: &Path) {
     HYPERCODE.store(active, Ordering::Relaxed);
     let path = if !active
-        || std::env::var("OMP_RLM_CHECKPOINT")
-            .ok()
-            .is_some_and(|v| matches!(v.as_str(), "0" | "off"))
+        || std::env::var("OMP_RLM_CHECKPOINT").is_ok_and(|v| matches!(v.as_str(), "0" | "off"))
     {
         None
     } else if let Some(path) = std::env::var_os("OMP_RLM_CHECKPOINT") {

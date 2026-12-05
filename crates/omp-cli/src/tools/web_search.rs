@@ -1598,7 +1598,7 @@ fn format_for_llm(response: &SearchResponse, notes: &[String]) -> String {
     }
 
     for (i, src) in response.sources.iter().enumerate() {
-        let age_str = src.age_seconds.map(format_age).unwrap_or_default();
+        let age_str = src.age_seconds.map_or_default(format_age);
         let age = if age_str.is_empty() {
             src.published_date.clone().unwrap_or_default()
         } else {

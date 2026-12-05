@@ -174,7 +174,7 @@ fn narrow_enum_to_type(schema: &mut Map<String, Value>, ty: &str) -> bool {
 fn infer_strict_primitive_type(node: &Map<String, Value>) -> Option<&'static str> {
     let values: Vec<&Value> = match node.get("enum").and_then(Value::as_array) {
         Some(a) => a.iter().collect(),
-        None => node.get("const").map(|c| vec![c]).unwrap_or_default(),
+        None => node.get("const").map_or_default(|c| vec![c]),
     };
     if values.is_empty() {
         return None;
@@ -410,12 +410,11 @@ fn enforce(schema: &Map<String, Value>) -> Result<Map<String, Value>, NotReprese
         let original_required: Vec<String> = result
             .get("required")
             .and_then(Value::as_array)
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|v| v.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let mut strict_props = Map::new();
         for (key, value) in &props {
             let processed = match value {

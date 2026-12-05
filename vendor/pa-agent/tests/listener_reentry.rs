@@ -84,11 +84,7 @@ async fn sequential_prompts_with_reentrant_listener_complete() {
                 .expect("prompt must be accepted");
             agent.wait_for_idle().await;
             let state = agent.state().await;
-            let last_text = state
-                .messages
-                .last()
-                .map(|m| format!("{m:?}"))
-                .unwrap_or_default();
+            let last_text = state.messages.last().map_or_default(|m| format!("{m:?}"));
             assert!(
                 last_text.contains(&format!("turn-{n}")),
                 "turn {n} reply missing: {last_text}"

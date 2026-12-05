@@ -1091,7 +1091,7 @@ async fn bridge(agent: Arc<Agent>, ws: WebSocketStream<TokioIo<hyper::upgrade::U
                 }
             },
             _ = ping.tick() => {
-                if sink.send(Message::Ping(Default::default())).await.is_err() {
+                if sink.send(Message::Ping(Bytes::new())).await.is_err() {
                     break "ping send failed".to_string();
                 }
             }
@@ -1143,7 +1143,7 @@ mod tests {
         assert_eq!(value["type"], "web_batch");
         assert_eq!(value["frames"][0]["type"], "one");
         assert_eq!(value["frames"][1]["type"], "two");
-        assert!(frames.is_empty());
+        assert_eq!(frames, [] as [std::string::String; 0]);
         assert_eq!(bytes, 0);
         assert!(take_ws_batch(&mut frames, &mut bytes).is_none());
         assert!(ws_immediate("{\"type\":\"message_end\"}"));

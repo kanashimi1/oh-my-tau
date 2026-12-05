@@ -1,6 +1,9 @@
 //! Interactive command center shared by the informational slash commands.
 
-use super::*;
+use super::{
+    changelog_command, dispatch_builtin, mcp_command, stats_command, todo_command, trace_command,
+    usage_command, Handled, Outcome, Runtime,
+};
 use crate::slash_extra::dialog::{self, Choice, SelectStyle};
 
 const ROOT: [(&str, &str, &str); 7] = [

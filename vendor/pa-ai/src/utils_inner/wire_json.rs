@@ -519,7 +519,7 @@ mod tests {
                 for chunk in bytes.chunks(2) {
                     io::Write::write_all(&mut writer, chunk).map_err(|_| fmt::Error)?;
                 }
-                assert!(writer.pending.is_empty());
+                assert_eq!(writer.pending, [] as [u8; 0]);
                 Ok(())
             }
         }

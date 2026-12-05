@@ -81,9 +81,9 @@ pub fn uri_template_match_score(uri: &str, uri_template: &str) -> Option<(usize,
         if lit.is_empty() {
             continue;
         }
-        match remaining.find(lit) {
-            Some(idx) => remaining = &remaining[idx + lit.len()..],
-            None => return None,
+        {
+            let idx = remaining.find(lit)?;
+            remaining = &remaining[idx + lit.len()..]
         }
         let _ = i;
     }

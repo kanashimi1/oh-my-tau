@@ -1480,7 +1480,10 @@ mod tests {
             live: false,
         };
         let entry = ChatEntry::new_for_test(ChatRole::Assistant, ChatKind::Assistant(a));
-        assert!(entry_lines(&entry, false, 60, &theme()).is_empty());
+        assert_eq!(
+            entry_lines(&entry, false, 60, &theme()),
+            [] as [ratatui::prelude::Line<'_>; 0]
+        );
         let shown = rows(&entry_lines(&entry, true, 60, &theme()));
         assert_eq!(shown, vec![String::new(), " Error: 400 boom".to_owned()]);
     }

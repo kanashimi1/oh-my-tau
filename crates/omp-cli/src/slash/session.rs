@@ -21,8 +21,7 @@ fn load_pinned_sessions() -> HashSet<String> {
     pins_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-        .map(|v| v.into_iter().collect())
-        .unwrap_or_default()
+        .map_or_default(|v| v.into_iter().collect())
 }
 
 fn store_pinned_sessions(pins: &HashSet<String>) -> Result<(), String> {

@@ -343,18 +343,14 @@ impl SettingRow {
             Kind::Text => text_edit_value(&self.value),
             Kind::Multi => {
                 let ordered = self.def.ordered;
-                let labels: Vec<&str> = self
-                    .value
-                    .as_array()
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .filter_map(|v| self.def.options.iter().find(|o| o.value == v))
-                            .map(|o| o.label)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let labels: Vec<&str> = self.value.as_array().map_or_default(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(|v| self.def.options.iter().find(|o| o.value == v))
+                        .map(|o| o.label)
+                        .collect()
+                });
                 if labels.is_empty() {
                     (if ordered { "default" } else { "none" }).to_string()
                 } else {
@@ -968,18 +964,14 @@ impl SettingsOverlay {
             }
             Kind::Multi => {
                 let options = self.options_for(idx);
-                let value: Vec<String> = row
-                    .value
-                    .as_array()
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .filter(|v| options.iter().any(|o| o.value == *v))
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let value: Vec<String> = row.value.as_array().map_or_default(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|v| options.iter().any(|o| o.value == *v))
+                        .map(str::to_owned)
+                        .collect()
+                });
                 self.menu = Some(Menu::Multi {
                     row: idx,
                     options,
@@ -2627,7 +2619,10 @@ mod tests {
         let changes = overlay.take_changes();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].1.as_bool(), Some(!before.as_bool().unwrap()));
-        assert!(overlay.take_changes().is_empty());
+        assert_eq!(
+            overlay.take_changes(),
+            [] as [(std::string::String, serde_json::Value); 0]
+        );
     }
 
     #[test]
@@ -2710,7 +2705,10 @@ mod tests {
         let before = overlay.value_of("colorBlindMode");
         overlay.handle_key(key(KeyCode::Char(' ')));
         assert_ne!(overlay.value_of("colorBlindMode"), before);
-        assert!(!overlay.take_changes().is_empty());
+        assert_ne!(
+            overlay.take_changes(),
+            [] as [(std::string::String, serde_json::Value); 0]
+        );
     }
 
     #[test]

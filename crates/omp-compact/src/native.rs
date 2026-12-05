@@ -105,7 +105,7 @@ pub fn get_preserved_archive(preserve_data: Option<&Value>) -> Option<Archive> {
     let frames = candidate
         .get("frames")
         .and_then(Value::as_array)
-        .map(|list| {
+        .map_or_default(|list| {
             list.iter()
                 .filter_map(|frame| {
                     let data = str_field(frame, "data").filter(|d| !d.is_empty())?;
@@ -122,8 +122,7 @@ pub fn get_preserved_archive(preserve_data: Option<&Value>) -> Option<Archive> {
                     })
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     let text = |key: &str| {
         str_field(candidate, key)
             .filter(|t| !t.is_empty())

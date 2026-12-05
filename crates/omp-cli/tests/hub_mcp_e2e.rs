@@ -225,7 +225,7 @@ fn mcp_round_trip_against_temp_hub() {
     );
     let question_id = receipt["message_id"].as_str().unwrap().to_string();
     assert_eq!(receipt["state"], "sent");
-    assert!(!question_id.is_empty());
+    assert_ne!(question_id, "");
 
     let inbox = cli_json(&world, &["hub", "inbox", "--recipient", "cli-bob"]);
     let envs = inbox["envelopes"].as_array().unwrap();
@@ -265,12 +265,21 @@ fn mcp_round_trip_against_temp_hub() {
     assert_eq!(mine_envs[0]["kind"], "agent.answer");
     assert_eq!(mine_envs[0]["causation_id"], question_id);
     assert_eq!(mine_envs[0]["sender"], "cli-bob");
-    assert!(mine["mark_read_errors"].as_array().unwrap().is_empty());
+    assert_eq!(
+        mine["mark_read_errors"].as_array().unwrap().as_slice(),
+        [] as [serde_json::Value; 0]
+    );
 
     // Status: no more unread for itest; question answered with reply id.
     let st = call(&mut c, "status", &serde_json::json!({}));
-    assert!(st["unread"].as_array().unwrap().is_empty());
-    assert!(st["pending_replies"].as_array().unwrap().is_empty());
+    assert_eq!(
+        st["unread"].as_array().unwrap().as_slice(),
+        [] as [serde_json::Value; 0]
+    );
+    assert_eq!(
+        st["pending_replies"].as_array().unwrap().as_slice(),
+        [] as [serde_json::Value; 0]
+    );
     let q = call(
         &mut c,
         "status",

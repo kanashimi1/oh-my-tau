@@ -824,10 +824,10 @@ pub async fn jobs_command(rt: &Arc<Runtime>, full: bool) -> Outcome {
             let state = format!(
                 "service · {}{}",
                 s.state.as_str(),
-                s.pid.map(|p| format!(" · pid {p}")).unwrap_or_default()
+                s.pid.map_or_default(|p| format!(" · pid {p}"))
             );
             let report = format!("Service {name}: {state}\n\n{}", s.log());
-            rows.push((Choice::with(name.clone(), state), report));
+            rows.push((Choice::with(name, state), report));
         }
     }
     if rows.is_empty() {

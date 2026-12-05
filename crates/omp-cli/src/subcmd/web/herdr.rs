@@ -15,15 +15,18 @@ use tokio::sync::Mutex;
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 const TTL: Duration = Duration::from_secs(4);
 
+type HistoryCacheEntry = (PathBuf, u64, Option<std::time::SystemTime>, HistoryPage);
+type ModelCacheEntry = (u64, Option<std::time::SystemTime>, Option<String>);
+
 #[derive(Default)]
 pub(super) struct Roster {
     cache: Mutex<Option<(Instant, Snapshot)>>,
     // Indexing journals uses blocking I/O. Limit it independently of roster polls.
-    history: Mutex<Option<(PathBuf, u64, Option<std::time::SystemTime>, HistoryPage)>>,
+    history: Mutex<Option<HistoryCacheEntry>>,
     // Restored Herdr processes initially omit tokens.model. Remember the
     // journal-derived model until that journal changes instead of reindexing
     // every restored session on each five-second sidebar refresh.
-    models: Mutex<HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<String>)>>,
+    models: Mutex<HashMap<PathBuf, ModelCacheEntry>>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -50,7 +53,8 @@ struct Row {
 
 #[derive(Deserialize)]
 struct Pane {
-    pane_id: String,
+    #[serde(rename = "pane_id")]
+    id: String,
     workspace_id: String,
     #[serde(default)]
     cwd: String,
@@ -773,11 +777,11 @@ fn merge(panes: Vec<Pane>, spaces: Vec<Space>, names: Option<Vec<NamedSpace>>) -
             model.trim_start_matches(|c: char| c.is_whitespace() || matches!(c as u32, 0xe000..=0xf8ff | 0xf0000..=0xffffd | 0x0010_0000..=0x0010_fffd)).to_owned()
         }).filter(|model| !model.is_empty()).or(pane.agent).unwrap_or_default();
         Row {
-            address: aliases.remove(&pane.pane_id),
+            address: aliases.remove(&pane.id),
             title: pane.terminal_title_stripped.unwrap_or_default().trim_start_matches("τ > ").to_owned(),
             workspace: spaces.get(&pane.workspace_id).cloned().unwrap_or(pane.workspace_id),
             cwd: pane.cwd,
-            pane_id: pane.pane_id,
+            pane_id: pane.id,
             model,
             status: pane.agent_status,
             state_change_seq: pane.state_change_seq,

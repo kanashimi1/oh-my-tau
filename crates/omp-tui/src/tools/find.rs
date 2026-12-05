@@ -108,8 +108,7 @@ fn hit_item(hit: &Value, range_limit: usize, theme: &Theme) -> Vec<Line<'static>
     let mut ranges: Vec<&Value> = hit
         .get("ranges")
         .and_then(Value::as_array)
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().collect());
     ranges.sort_by(|a, b| {
         let pa = a.get("p").and_then(Value::as_f64).unwrap_or(0.0);
         let pb = b.get("p").and_then(Value::as_f64).unwrap_or(0.0);
@@ -183,8 +182,7 @@ pub fn find_lines(call: &Value, expanded: bool, theme: &Theme) -> Vec<Line<'stat
         let keywords: Vec<&str> = args
             .and_then(|a| a.get("grep_keywords"))
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
         let mut meta = Vec::new();
         if !keywords.is_empty() {
             meta.push(dim(theme, keywords.join(" ")));
@@ -246,13 +244,12 @@ pub fn find_lines(call: &Value, expanded: bool, theme: &Theme) -> Vec<Line<'stat
     let failures: Vec<String> = stats
         .and_then(|s| s.get("failures"))
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(ToOwned::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let desc: Vec<Span<'static>> = quote(query).map(muted).into_iter().collect();
     let failed = |theme: &Theme| warn(theme, format!("{errors} failed"));
     if hits.is_empty() {
@@ -348,8 +345,7 @@ pub fn find_lines(call: &Value, expanded: bool, theme: &Theme) -> Vec<Line<'stat
         let keywords: Vec<&str> = details
             .and_then(|d| d.get("keywords"))
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|a| a.iter().filter_map(Value::as_str).collect());
         rows.push(Line::from(dim(
             theme,
             format!("keywords: {}", keywords.join(", ")),

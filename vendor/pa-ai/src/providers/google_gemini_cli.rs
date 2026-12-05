@@ -1054,8 +1054,7 @@ fn handle_chunk_text(
                     let detail = feedback
                         .get("blockReasonMessage")
                         .and_then(Value::as_str)
-                        .map(|detail| format!(": {detail}"))
-                        .unwrap_or_default();
+                        .map_or_default(|detail| format!(": {detail}"));
                     return Err(ProviderError::Message(format!(
                         "Request blocked by Google ({reason}){detail}"
                     )));

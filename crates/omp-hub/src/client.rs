@@ -312,12 +312,11 @@ impl HubClient {
             .await?;
         Ok(v.get("envelopes")
             .and_then(Value::as_array)
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|e| serde_json::from_value::<Envelope>(e.clone()).ok())
                     .collect()
-            })
-            .unwrap_or_default())
+            }))
     }
 
     /// One envelope by id.

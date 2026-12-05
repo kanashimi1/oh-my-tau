@@ -83,13 +83,12 @@ fn mcp_server_rows(rt: &Runtime) -> Vec<(String, &'static str, bool, String)> {
     let disabled: HashSet<String> = user
         .get("disabledServers")
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(str::to_string)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let mut entries: Vec<(String, Value, &'static str)> = Vec::new();
     for (name, config) in mcp_servers_of(&user) {
         entries.push((name.clone(), config.clone(), "user"));
@@ -303,6 +302,7 @@ fn mcp_remove(rt: &Runtime, name: &str, scope: &str) -> Outcome {
 
 // invariant: the or_insert(json!({})) above guarantees mcpServers is an object.
 #[allow(clippy::expect_used)]
+#[allow(clippy::too_many_lines)]
 fn mcp_add(rt: &Runtime, rest: &str) -> Outcome {
     const ADD_USAGE: &str = "Usage: /mcp add <name> [--scope project|user] [--url <url> --transport http|sse] [--token <token>] [-- <command...>]";
     let tokens: Vec<&str> = rest.split_whitespace().collect();
@@ -409,6 +409,7 @@ fn mcp_add(rt: &Runtime, rest: &str) -> Outcome {
 }
 
 /// `/mcp <subcommand>` (TS `handleMcpAcp`; smithery/oauth verbs are TUI-only).
+#[allow(clippy::too_many_lines)]
 pub(super) async fn mcp_command(rt: &Runtime, args: &str) -> Outcome {
     let (verb, rest) = subcommand(args);
     match verb.as_str() {

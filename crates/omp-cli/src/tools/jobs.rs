@@ -346,10 +346,7 @@ pub fn read_proc(env: &super::Env, url: &str) -> Result<AgentToolResult> {
             rows.push(format!(
                 "{name} [service] — {} — up {age}{}",
                 service.state.as_str(),
-                service
-                    .pid
-                    .map(|p| format!(" — pid {p}"))
-                    .unwrap_or_default()
+                service.pid.map_or_default(|p| format!(" — pid {p}"))
             ));
         }
         let text = if rows.is_empty() {
@@ -392,10 +389,7 @@ pub fn read_proc(env: &super::Env, url: &str) -> Result<AgentToolResult> {
         let mut lines = vec![format!(
             "{id} [service] — {} — up {age}{}",
             service.state.as_str(),
-            service
-                .pid
-                .map(|p| format!(" — pid {p}"))
-                .unwrap_or_default()
+            service.pid.map_or_default(|p| format!(" — pid {p}"))
         )];
         let log = service.log();
         if !log.is_empty() {

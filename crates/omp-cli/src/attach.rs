@@ -300,15 +300,12 @@ impl Conn {
             .request(json!({"type": "get_available_thinking_levels"}))
             .await
         {
-            let levels = data["levels"]
-                .as_array()
-                .map(|l| {
-                    l.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let levels = data["levels"].as_array().map_or_default(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            });
             *self.levels.lock() = levels;
         }
     }
@@ -499,8 +496,7 @@ pub async fn attach(id: &str) -> Result<()> {
     let model = &state["model"];
     let osc11_bg = omp_tui::chrome::probe_osc11_background(Duration::from_millis(200));
     let session_sources = crate::persist::sessions_dir(&cwd)
-        .map(|d| vec![omp_tui::overlays::sessions::SessionSource::new(d)])
-        .unwrap_or_default();
+        .map_or_default(|d| vec![omp_tui::overlays::sessions::SessionSource::new(d)]);
     omp_tui::run(
         omp_tui::RunConfig {
             frames: ui_rx,

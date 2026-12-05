@@ -256,7 +256,7 @@ mod tests {
         let mut p = palette();
         p.handle_key(KeyEvent::from(KeyCode::Char('m')));
         p.handle_key(KeyEvent::from(KeyCode::Backspace));
-        assert!(p.query.is_empty());
+        assert_eq!(p.query, "");
     }
 }
 

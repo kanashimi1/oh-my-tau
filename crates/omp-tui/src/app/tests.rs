@@ -87,7 +87,7 @@ fn dot_and_c_send_continue_directive() {
         type_text(&mut app, &port, shortcut);
         assert!(enter(&mut app, &port));
         assert_eq!(log(&port), vec!["continue_run()".to_string()]);
-        assert!(app.messages.entries().is_empty()); // hidden, no user row
+        assert_eq!(app.messages.entries(), []); // hidden, no user row
     }
 }
 
@@ -885,7 +885,7 @@ fn unknown_slash_shows_notice_not_prompt() {
     let port = port();
     type_text(&mut app, &port, "/frobnicate");
     assert!(enter(&mut app, &port));
-    assert!(log(&port).is_empty());
+    assert_eq!(log(&port), [] as [std::string::String; 0]);
     assert!(app
         .messages
         .entries()
@@ -899,7 +899,7 @@ fn local_command_shortcut_stays_hidden() {
     let port = port();
     type_text(&mut app, &port, "!ls -la");
     assert!(enter(&mut app, &port));
-    assert!(log(&port).is_empty());
+    assert_eq!(log(&port), [] as [std::string::String; 0]);
     assert!(app
         .messages
         .entries()
@@ -925,7 +925,7 @@ fn esc_never_destroys_a_draft() {
     type_text(&mut app, &port, "draft");
     assert!(press(&mut app, &port, key(CtKeyCode::Esc)));
     assert_eq!(app.editor.text(), "draft");
-    assert!(log(&port).is_empty());
+    assert_eq!(log(&port), [] as [std::string::String; 0]);
 }
 
 /// Regression: a prompt submitted while streaming shows only in the
@@ -973,7 +973,7 @@ fn esc_aborts_pending_submission_and_restores_queue() {
     assert!(press(&mut app, &port, key(CtKeyCode::Esc)));
     assert!(!app.pending_submission);
     assert_eq!(app.editor.text(), "queued one");
-    assert!(app.follow_up.is_empty());
+    assert_eq!(app.follow_up, [] as [std::string::String; 0]);
 }
 
 /// Regression: Esc during a run with an already-dispatched queued steer pulls it
@@ -999,7 +999,7 @@ fn esc_while_streaming_restores_dispatched_queue_before_abort() {
     );
     assert_eq!(calls.last().map(String::as_str), Some("abort()"));
     assert_eq!(app.editor.text(), "как успехи\ndraft");
-    assert!(app.steering.is_empty());
+    assert_eq!(app.steering, [] as [std::string::String; 0]);
 }
 
 #[test]
@@ -1064,7 +1064,7 @@ fn alt_up_dequeues_newest_message_to_editor() {
     // Steering pops before follow-up (§5.3): newest steering first.
     assert!(press(&mut app, &port, alt_up));
     assert_eq!(app.editor.text(), "s1");
-    assert!(app.steering.is_empty());
+    assert_eq!(app.steering, [] as [std::string::String; 0]);
     assert_eq!(
         log(&port),
         vec!["remove_queued(\"s1\", Steering)".to_string()]
@@ -1084,7 +1084,7 @@ fn pump_coalesces_message_updates_within_33ms() {
     app.push_frame(&upd("hel"), t0);
     app.push_frame(&upd("hello"), t0 + Duration::from_millis(5));
     assert!(!app.pump_events(t0 + Duration::from_millis(10)));
-    assert!(app.messages.entries().is_empty());
+    assert_eq!(app.messages.entries(), []);
     assert!(app.pump_events(t0 + Duration::from_millis(40)));
     assert_eq!(app.messages.entries().len(), 1);
     assert_eq!(app.messages.entries()[0].text, "hello");
@@ -1097,7 +1097,7 @@ fn pump_holds_updates_until_window_elapses() {
     let upd = |t: &str| json!({"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":t}]}});
     app.push_frame(&upd("one"), t0);
     assert!(!app.pump_events(t0 + Duration::from_millis(10)));
-    assert!(app.messages.entries().is_empty());
+    assert_eq!(app.messages.entries(), []);
     assert!(app.pump_events(t0 + Duration::from_millis(40)));
     assert_eq!(app.messages.entries()[0].text, "one");
 }
@@ -1231,7 +1231,7 @@ fn take_scrollback_lines_advances_watermark() {
     let lines = app.take_scrollback_lines(80, false);
     // Rich rendering emits several rows per entry; the watermark must
     // advance over every finished entry.
-    assert!(!lines.is_empty());
+    assert_ne!(lines, [] as [ratatui::prelude::Line<'_>; 0]);
     assert!(app.messages.committed_len() > committed);
     // The live tail must exclude everything committed so far.
     assert_eq!(
@@ -1240,7 +1240,7 @@ fn take_scrollback_lines_advances_watermark() {
     );
     // Rebuild returns the full transcript and re-bases the watermark.
     let full = app.take_scrollback_lines(80, true);
-    assert!(!full.is_empty());
+    assert_ne!(full, [] as [ratatui::prelude::Line<'_>; 0]);
     assert_eq!(app.messages.committed_len(), app.messages.finished_len());
 }
 
@@ -1701,7 +1701,7 @@ fn ultra_state_mirrors_frames_and_cycles_to_off() {
     plain.apply_event(&AppEvent::ContextUsage(json!({
         "type": "context_usage", "model": "p/m", "thinkingLevels": []
     })));
-    assert!(plain.effort_selectors().is_empty());
+    assert_eq!(plain.effort_selectors(), [] as [std::string::String; 0]);
     assert_eq!(
         app.effort_selectors().last().map(String::as_str),
         Some("ultracode")
@@ -1804,7 +1804,10 @@ fn clean_welcome_shimmers_live_then_commits_static_rows() {
     expected.push(Line::default());
     assert_eq!(rows, expected);
     assert!(!screen(&mut app, 100, 14).contains("OMT"));
-    assert!(app.take_scrollback_lines(100, false).is_empty());
+    assert_eq!(
+        app.take_scrollback_lines(100, false),
+        [] as [ratatui::prelude::Line<'_>; 0]
+    );
 
     // A prompt retiring mid-shimmer commits the welcome first.
     let mut app = clean_app();
@@ -1838,7 +1841,10 @@ fn clean_welcome_shimmers_live_then_commits_static_rows() {
 fn classic_welcome_commits_immediately() {
     let mut app = app();
     app.set_welcome("1.0.0");
-    assert!(!app.take_scrollback_lines(120, false).is_empty());
+    assert_ne!(
+        app.take_scrollback_lines(120, false),
+        [] as [ratatui::prelude::Line<'_>; 0]
+    );
     assert_eq!(app.animation_interval(), None);
 }
 

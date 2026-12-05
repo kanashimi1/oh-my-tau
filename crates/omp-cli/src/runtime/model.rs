@@ -936,7 +936,10 @@ mod ultra_tests {
             .any(|n| n == crate::context::TOOL_NAME));
         assert!(crate::context::live().is_none());
         assert!(!crate::tools::rlm::hypercode());
-        assert!(crate::context::skip_extensions().is_empty());
+        assert_eq!(
+            crate::context::skip_extensions(),
+            [] as [std::string::String; 0]
+        );
         assert_eq!(of_type(&drain(&mut h.rx), "notice").len(), 1);
         assert_eq!(names(&h.rt).await, ["task", "eval"]);
     }

@@ -44,8 +44,7 @@ fn registry() -> &'static Mutex<HashMap<String, Arc<Terminal>>> {
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Bounded output tail: complete UTF-8-safe byte chunks with absolute
@@ -102,39 +101,10 @@ impl Ring {
             if start + chunk.len() as u64 <= cursor {
                 continue;
             }
-            let skip = cursor.saturating_sub(start) as usize;
+            let skip = usize::try_from(cursor.saturating_sub(start)).unwrap_or(chunk.len());
             out.extend_from_slice(&chunk[skip..]);
         }
         (out, truncated, self.produced)
-    }
-}
-
-#[cfg(test)]
-mod ring_tests {
-    use super::*;
-
-    #[test]
-    fn cursor_is_clamped_and_tail_stays_bounded() {
-        let mut ring = Ring::new();
-        ring.push(b"hello".to_vec());
-        let (out, truncated, next) = ring.since(u64::MAX);
-        assert!(out.is_empty());
-        assert!(!truncated);
-        assert_eq!(next, 5);
-
-        ring.push(b"world".to_vec());
-        assert_eq!(ring.since(2).0, b"lloworld");
-        ring.chunks.clear();
-        ring.retained = 0;
-        ring.produced = 0;
-        ring.push(b"hello".to_vec());
-
-        ring.push(vec![b'x'; RING_BYTES]);
-        let (out, truncated, next) = ring.since(0);
-        assert!(truncated);
-        assert_eq!(out.len(), RING_BYTES);
-        assert_eq!(next, RING_BYTES as u64 + 5);
-        assert!(ring.since(next).0.is_empty());
     }
 }
 
@@ -176,8 +146,7 @@ fn resolve(shell: &str) -> (String, Vec<&'static str>) {
     // systemd user services do not necessarily inherit WSL_DISTRO_NAME.
     let in_wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
         || std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .map(|s| s.to_ascii_lowercase().contains("microsoft"))
-            .unwrap_or(false);
+            .is_ok_and(|s| s.to_ascii_lowercase().contains("microsoft"));
     match shell {
         "powershell" => {
             const UTF8_ARGS: &[&str] = &[
@@ -284,7 +253,7 @@ fn spawn(id: &str, shell: &str, cwd: PathBuf, title: &str) -> Result<Arc<Termina
                         }
                         lock(&term.ring).push(buf.clone());
                     }
-                    Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
             }
@@ -445,7 +414,10 @@ async fn input(req: Request<Incoming>) -> Response<Body> {
     };
     let mut guard = lock(&term.stdin);
     match guard.as_mut() {
-        Some(stdin) => match stdin.write_all(data.as_bytes()).and_then(|_| stdin.flush()) {
+        Some(stdin) => match stdin
+            .write_all(data.as_bytes())
+            .and_then(|()| stdin.flush())
+        {
             Ok(()) => json_response(StatusCode::OK, &json!({"ok": true})),
             Err(e) => {
                 *guard = None; // broken pipe: the shell is gone
@@ -511,8 +483,8 @@ fn system() -> Response<Body> {
                 let comm = stat[1..close].trim_matches(|c| c == '(').to_string();
                 let mut rest = stat[close + 1..].split_whitespace();
                 // After state (field 3) comes ppid (field 4).
-                let ppid = rest.nth(1).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
-                procs.push((pid, ppid, comm));
+                let parent_id = rest.nth(1).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+                procs.push((pid, parent_id, comm));
             }
         }
         let ppid_of: HashMap<u32, u32> = procs.iter().map(|(p, pp, _)| (*p, *pp)).collect();
@@ -601,5 +573,34 @@ pub async fn api(req: Request<Incoming>) -> Response<Body> {
         (&Method::POST, "kill") => kill(req).await,
         (&Method::GET, "system") => system(),
         _ => error(StatusCode::NOT_FOUND, "unknown terminal endpoint"),
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_is_clamped_and_tail_stays_bounded() {
+        let mut ring = Ring::new();
+        ring.push(b"hello".to_vec());
+        let (out, truncated, next) = ring.since(u64::MAX);
+        assert_eq!(out, [] as [u8; 0]);
+        assert!(!truncated);
+        assert_eq!(next, 5);
+
+        ring.push(b"world".to_vec());
+        assert_eq!(ring.since(2).0, b"lloworld");
+        ring.chunks.clear();
+        ring.retained = 0;
+        ring.produced = 0;
+        ring.push(b"hello".to_vec());
+
+        ring.push(vec![b'x'; RING_BYTES]);
+        let (out, truncated, next) = ring.since(0);
+        assert!(truncated);
+        assert_eq!(out.len(), RING_BYTES);
+        assert_eq!(next, RING_BYTES as u64 + 5);
+        assert_eq!(ring.since(next).0, [] as [u8; 0]);
     }
 }

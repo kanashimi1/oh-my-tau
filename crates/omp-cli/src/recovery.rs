@@ -1020,7 +1020,10 @@ mod tests {
         assert_eq!(r.attempt(), 1);
         // the chain keeps walking from the fallback, never back to the cooled-down primary
         let a = r.begin_attempt(&f, 0.0);
-        assert!(r.consult("q/b", &a, 2_000, 0.0).is_empty());
+        assert_eq!(
+            r.consult("q/b", &a, 2_000, 0.0),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]

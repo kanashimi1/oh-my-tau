@@ -216,69 +216,62 @@ pub(super) fn reminders_max(cfg: &omp_settings::Settings) -> u32 {
 /// The `- Phase\n  - task` block inside the reminder text (TS `checkCompletion`'s
 /// `todoList`): one heading per phase that still has open tasks.
 fn todo_reminder_list(phases: &Value) -> String {
-    phases
-        .as_array()
-        .map(|ps| {
-            ps.iter()
-                .filter_map(|phase| {
-                    let name = phase.get("name").and_then(Value::as_str)?;
-                    let open: Vec<String> = phase
-                        .get("tasks")
-                        .and_then(Value::as_array)
-                        .map(|tasks| {
-                            tasks
-                                .iter()
-                                .filter(|t| {
-                                    t.get("status")
-                                        .and_then(Value::as_str)
-                                        .is_some_and(|s| s == "pending" || s == "in_progress")
-                                })
-                                .filter_map(|t| {
-                                    t.get("content").and_then(Value::as_str).map(str::to_owned)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    (!open.is_empty()).then(|| {
-                        let tasks = open
+    phases.as_array().map_or_default(|ps| {
+        ps.iter()
+            .filter_map(|phase| {
+                let name = phase.get("name").and_then(Value::as_str)?;
+                let open: Vec<String> = phase
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .map_or_default(|tasks| {
+                        tasks
                             .iter()
-                            .map(|c| format!("  - {c}"))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        format!("- {name}\n{tasks}")
-                    })
+                            .filter(|t| {
+                                t.get("status")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|s| s == "pending" || s == "in_progress")
+                            })
+                            .filter_map(|t| {
+                                t.get("content").and_then(Value::as_str).map(str::to_owned)
+                            })
+                            .collect()
+                    });
+                (!open.is_empty()).then(|| {
+                    let tasks = open
+                        .iter()
+                        .map(|c| format!("  - {c}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    format!("- {name}\n{tasks}")
                 })
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// Open tasks (`status` `pending`/`in_progress`) across all todo phases, as the
 /// flat `[{content, status}]` list the `todo_reminder` frame carries (TS
 /// `checkCompletion`'s `incomplete`).
 fn incomplete_todos(phases: &Value) -> Value {
-    let todos: Vec<Value> = phases
-        .as_array()
-        .map(|ps| {
-            ps.iter()
-                .filter_map(|p| p.get("tasks"))
-                .filter_map(Value::as_array)
-                .flatten()
-                .filter(|t| {
-                    t.get("status")
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| s == "pending" || s == "in_progress")
+    let todos: Vec<Value> = phases.as_array().map_or_default(|ps| {
+        ps.iter()
+            .filter_map(|p| p.get("tasks"))
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter(|t| {
+                t.get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s == "pending" || s == "in_progress")
+            })
+            .map(|t| {
+                json!({
+                    "content": t.get("content").cloned().unwrap_or(Value::Null),
+                    "status": t.get("status").cloned().unwrap_or(Value::Null),
                 })
-                .map(|t| {
-                    json!({
-                        "content": t.get("content").cloned().unwrap_or(Value::Null),
-                        "status": t.get("status").cloned().unwrap_or(Value::Null),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     json!(todos)
 }
 

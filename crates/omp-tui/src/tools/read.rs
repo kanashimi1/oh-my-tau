@@ -313,7 +313,7 @@ pub fn parse_result(frame: &Value) -> ReadResult {
     let text = result
         .get("content")
         .and_then(Value::as_array)
-        .map(|blocks| {
+        .map_or_default(|blocks| {
             blocks
                 .iter()
                 .filter_map(|b| {
@@ -325,12 +325,11 @@ pub fn parse_result(frame: &Value) -> ReadResult {
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
-        })
-        .unwrap_or_default();
+        });
     let images = result
         .get("content")
         .and_then(Value::as_array)
-        .map(|blocks| {
+        .map_or_default(|blocks| {
             blocks
                 .iter()
                 .filter_map(|b| {
@@ -350,8 +349,7 @@ pub fn parse_result(frame: &Value) -> ReadResult {
                     }
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let mut out = ReadResult {
         is_error,
         images,

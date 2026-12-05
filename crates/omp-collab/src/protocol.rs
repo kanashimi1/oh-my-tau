@@ -201,7 +201,7 @@ mod tests {
     fn unpack_envelope_header_only_yields_empty_payload() {
         let env = unpack_envelope(&[0, 0, 0, 7]).expect("well-formed");
         assert_eq!(env.peer_id, 7);
-        assert!(env.payload.is_empty());
+        assert_eq!(env.payload, [] as [u8; 0]);
     }
 
     #[test]

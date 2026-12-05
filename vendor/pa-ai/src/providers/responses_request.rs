@@ -381,13 +381,12 @@ fn with_required_reasoning_text(item: Value) -> Value {
     let summary: Vec<&str> = item
         .get("summary")
         .and_then(Value::as_array)
-        .map(|s| {
+        .map_or_default(|s| {
             s.iter()
                 .filter_map(|p| p["text"].as_str())
                 .filter(|t| !t.trim().is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let text = summary.join("\n\n");
     let mut item = item;
     item["content"] = json!([{ "type": "reasoning_text", "text": if text.is_empty() { SYNTHETIC_REASONING_PLACEHOLDER } else { &text } }]);
@@ -587,7 +586,7 @@ fn build_input(model: &Model, view: &ModelView, context: &Context, o: &InputOpti
                         format!("{text_result}\n{NON_VISION_IMAGE_PLACEHOLDER}")
                     }
                 } else if !text_result.is_empty() {
-                    text_result.clone()
+                    text_result
                 } else if has_images {
                     "(see attached image)".to_string()
                 } else {

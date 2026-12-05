@@ -374,8 +374,7 @@ fn build_tool_result_block(
 /// native block. The Anthropic dialect keeps the text verbatim.
 fn render_demoted_thinking(model_id: &str, text: &str) -> String {
     let class = crate::compat::taxonomy::classify_model(crate::compat::rules(), "", model_id, true)
-        .map(|i| i.class)
-        .unwrap_or_default();
+        .map_or_default(|i| i.class);
     match class.as_str() {
         "anthropic" => text.to_string(),
         _ => format!("<think>\n{text}\n</think>"),
@@ -916,12 +915,11 @@ fn normalize_strict_node(schema: &Value, budget: &mut StrictBudget) -> Option<Va
                 let original_required: Vec<String> = result
                     .get("required")
                     .and_then(Value::as_array)
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .filter_map(|v| v.as_str().map(str::to_string))
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 let mut properties = Map::new();
                 let mut required: Vec<Value> = Vec::new();
                 for (name, prop) in &props {
@@ -1006,8 +1004,7 @@ fn base_tool_input_schema(tool: &crate::types::Tool) -> Value {
     let required: Vec<Value> = obj
         .get("required")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter(|v| v.is_string()).cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|a| a.iter().filter(|v| v.is_string()).cloned().collect());
     obj.insert("required".into(), Value::Array(required));
     normalize_tool_schema_node(&Value::Object(obj), true)
 }

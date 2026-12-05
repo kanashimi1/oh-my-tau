@@ -78,10 +78,7 @@ fn arc_to_hue(intervals: &[HueInterval], pos: u32) -> f64 {
         }
         p -= n;
     }
-    intervals
-        .last()
-        .map(|&(_, b)| f64::from(b))
-        .unwrap_or_default()
+    intervals.last().map_or_default(|&(_, b)| f64::from(b))
 }
 
 fn hue_distance(a: f64, b: f64) -> f64 {

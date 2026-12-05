@@ -53,7 +53,7 @@ fn session_transcript(messages: &[Value]) -> String {
                     Some("toolCall") => Some(format!(
                         "<call {}> {}",
                         p.get("name").and_then(Value::as_str).unwrap_or(""),
-                        p.get("arguments").map(Value::to_string).unwrap_or_default()
+                        p.get("arguments").map_or_default(Value::to_string)
                     )),
                     _ => None,
                 })

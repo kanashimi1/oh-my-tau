@@ -224,24 +224,19 @@ impl Runtime {
         let nav_leaf = self.persist.leaf_divergence();
         let bridge = hooks.as_deref().map(|h| HookWithBranch {
             hooks: h,
-            branch: self
-                .entries()
-                .ok()
-                .map(|entries| {
-                    let leaf = match nav_leaf.as_ref() {
-                        Some(Some(id)) => Some(id.clone()),
-                        Some(None) => None,
-                        None => omp_session::tree::leaf_id(&entries).map(str::to_owned),
-                    };
-                    leaf.map(|leaf| {
-                        omp_session::tree::branch_path(&entries, &leaf)
-                            .into_iter()
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default()
+            branch: self.entries().ok().map_or_default(|entries| {
+                let leaf = match nav_leaf.as_ref() {
+                    Some(Some(id)) => Some(id.clone()),
+                    Some(None) => None,
+                    None => omp_session::tree::leaf_id(&entries).map(str::to_owned),
+                };
+                leaf.map_or_default(|leaf| {
+                    omp_session::tree::branch_path(&entries, &leaf)
+                        .into_iter()
+                        .cloned()
+                        .collect()
                 })
-                .unwrap_or_default(),
+            }),
         });
         let params = crate::compact::CompactParams {
             settings: &settings,

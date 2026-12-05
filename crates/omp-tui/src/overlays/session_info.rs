@@ -106,8 +106,7 @@ impl SessionInfoLine {
         frame
             .get("lines")
             .and_then(Value::as_array)
-            .map(|lines| lines.iter().filter_map(Self::from_value).collect())
-            .unwrap_or_default()
+            .map_or_default(|lines| lines.iter().filter_map(Self::from_value).collect())
     }
 
     /// The line as styled characters (before wrapping).

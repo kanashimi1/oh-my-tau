@@ -463,7 +463,7 @@ fn discard_if_preamble_only(path: &Path) {
         return;
     };
     let only_preamble = text.lines().filter(|l| !l.trim().is_empty()).all(|l| {
-        serde_json::from_str::<Value>(l).ok().is_some_and(|v| {
+        serde_json::from_str::<Value>(l).is_ok_and(|v| {
             matches!(
                 v.get("type").and_then(Value::as_str),
                 Some(

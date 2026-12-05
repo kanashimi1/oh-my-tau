@@ -7,6 +7,7 @@
 //! desktop picker) when there is one, so side questions are browsable the way
 //! the TS `btw` mode's Esc-return list was.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use pa_types::ai::{AssistantContentBlock, Context, Message, StopReason, UserContent, UserMessage};
@@ -47,6 +48,7 @@ fn first_line(text: &str, max: usize) -> String {
 }
 
 /// Slash-command entry point.
+#[allow(clippy::too_many_lines)]
 pub async fn command(rt: &Arc<Runtime>, args: &str) -> Outcome {
     let question = args.trim();
     if question.is_empty() {
@@ -155,7 +157,9 @@ pub async fn command(rt: &Arc<Runtime>, args: &str) -> Outcome {
             Err(e) => (format!("btw: request failed: {e:?}"), false),
         };
     if answered {
-        let mut h = history().lock().unwrap_or_else(|e| e.into_inner());
+        let mut h = history()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.push(BtwEntry {
             question: question.to_string(),
             answer: answer.clone(),
@@ -178,7 +182,9 @@ pub async fn command(rt: &Arc<Runtime>, args: &str) -> Outcome {
 /// the interactive picker; falls back to usage text without a UI or history.
 async fn bare_command(rt: &Arc<Runtime>) -> Outcome {
     let entries: Vec<(String, String)> = {
-        let h = history().lock().unwrap_or_else(|e| e.into_inner());
+        let h = history()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.iter()
             .rev()
             .map(|e| (e.question.clone(), first_line(&e.answer, 80)))
@@ -193,7 +199,7 @@ async fn bare_command(rt: &Arc<Runtime>) -> Outcome {
     if !crate::slash_extra::dialog::has_ui() {
         let mut text = String::from("btw history (newest first):\n");
         for (i, (q, a)) in entries.iter().enumerate() {
-            text.push_str(&format!("{}. {q} — {a}\n", i + 1));
+            let _ = writeln!(text, "{}. {q} — {a}", i + 1);
         }
         rt.send(serde_json::json!({"type": "command_output", "text": text}));
         return Outcome::Handled {
@@ -222,7 +228,7 @@ async fn bare_command(rt: &Arc<Runtime>) -> Outcome {
     // The picker indexes newest-first; the store is oldest-first.
     let stored = history()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .rev()
         .nth(index)

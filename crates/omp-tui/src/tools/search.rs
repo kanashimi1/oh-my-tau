@@ -108,13 +108,12 @@ fn str_list(details: Option<&Value>, key: &str) -> Vec<String> {
     details
         .and_then(|d| d.get(key))
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(ToOwned::to_owned)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn truncated_of(call: &Value, details: Option<&Value>) -> bool {

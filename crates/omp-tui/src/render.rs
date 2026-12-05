@@ -1062,7 +1062,7 @@ mod tests {
         assert!(shell.is_alt() && shell.mouse_tracking());
         // Resize while covered is deferred, never painted onto the alt screen.
         assert_eq!(shell.on_resize().unwrap(), ResizeAction::Repaint);
-        assert!(rec.take().is_empty());
+        assert_eq!(rec.take(), [] as [std::string::String; 0]);
         // Close: mouse off then leave alt (TS fused exit order).
         shell.set_mouse_tracking(false).unwrap();
         assert_eq!(shell.leave_alt().unwrap(), ResizeAction::Repaint);
@@ -1073,7 +1073,7 @@ mod tests {
         assert!(!shell.is_alt() && !shell.mouse_tracking());
         // Not on alt: leave is a no-op.
         shell.leave_alt().unwrap();
-        assert!(rec.take().is_empty());
+        assert_eq!(rec.take(), [] as [std::string::String; 0]);
     }
 }
 

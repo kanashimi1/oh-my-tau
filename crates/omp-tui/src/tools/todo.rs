@@ -151,14 +151,14 @@ pub fn result_lines(
     let phases: Phases = details
         .get("phases")
         .and_then(Value::as_array)
-        .map(|ps| {
+        .map_or_default(|ps| {
             ps.iter()
                 .filter_map(|p| {
                     let name = p.get("name").and_then(Value::as_str)?.to_owned();
                     let tasks = p
                         .get("tasks")
                         .and_then(Value::as_array)
-                        .map(|ts| {
+                        .map_or_default(|ts| {
                             ts.iter()
                                 .filter_map(|t| {
                                     Some((
@@ -168,13 +168,11 @@ pub fn result_lines(
                                     ))
                                 })
                                 .collect()
-                        })
-                        .unwrap_or_default();
+                        });
                     Some((name, tasks))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         return vec![error_line(theme, width)];

@@ -48,13 +48,12 @@ impl Runtime {
             Some(None) => None,
             None => omp_session::tree::leaf_id(&entries).map(str::to_owned),
         };
-        leaf.map(|leaf| {
+        leaf.map_or_default(|leaf| {
             omp_session::tree::branch_path(&entries, &leaf)
                 .into_iter()
                 .cloned()
                 .collect()
         })
-        .unwrap_or_default()
     }
 
     /// Run `f` against the live session writer (tree navigation: leaf moves,

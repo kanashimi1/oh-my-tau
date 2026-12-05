@@ -243,6 +243,7 @@ impl Agent {
     /// over a per-agent Unix socket) and drive it: tail the log for frames and
     /// watch the child for exit. `on_exit` runs once the child is gone (after
     /// the exit frame was broadcast).
+    #[allow(clippy::too_many_lines)]
     pub async fn spawn(
         id: String,
         exe: &Path,
@@ -303,7 +304,9 @@ impl Agent {
         // the UI reports it instead of silently running a generic session.
         let mut role = spec.role.clone();
         if let Some(requested) = role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            if requested != "universal" {
+            if requested == "universal" {
+                role = Some("universal".to_string());
+            } else {
                 let home = std::env::var_os("HOME")
                     .map(PathBuf::from)
                     .ok_or_else(|| anyhow!("HOME is not set; cannot resolve role {requested:?}"))?;
@@ -337,9 +340,7 @@ impl Agent {
                 {
                     cmd.arg(chunk);
                 }
-                role = Some(def.fields.name.clone());
-            } else {
-                role = Some("universal".to_string());
+                role = Some(def.fields.name);
             }
         } else {
             role = None;
@@ -1299,7 +1300,10 @@ mod role_tests {
         ];
         assert_eq!(
             args,
-            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+            expected
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
         );
         // Caller's model wins over the chain; a pinned `:level` keeps --thinking off.
         let args = role_args(Some("openai/gpt-5:high"), &def);

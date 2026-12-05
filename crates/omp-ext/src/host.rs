@@ -418,14 +418,15 @@ impl ExtHost {
         self.capabilities
             .lock()
             .as_ref()
-            .map_or(false, |caps| caps.contains(capability))
+            .is_some_and(|caps| caps.contains(capability))
     }
 
     /// Test-only: seed capabilities directly (fake hosts without a load RPC).
     /// Not for production use; real hosts negotiate via `load`.
     #[doc(hidden)]
     pub fn seed_capabilities(&self, caps: &[&str]) {
-        *self.capabilities.lock() = Some(caps.iter().map(|s| s.to_string()).collect());
+        *self.capabilities.lock() =
+            Some(caps.iter().map(std::string::ToString::to_string).collect());
     }
 
     /// Answer a [`HostMessage::Request`].
@@ -433,7 +434,7 @@ impl ExtHost {
     /// # Errors
     /// Fails when the host's stdin is closed.
     // Kept `async` so in-crate callers can `.await` uniformly with the other host calls.
-    #[allow(clippy::unused_async)]
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn respond(&self, id: Value, result: Result<Value, String>) -> Result<()> {
         let msg = match result {
             Ok(v) => json!({"jsonrpc":"2.0","id":id,"result":v}),

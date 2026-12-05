@@ -816,14 +816,12 @@ impl LspTool {
                 {
                     Ok(result) => {
                         responding.push(name.clone());
-                        let symbols: Vec<omp_lsp::types::SymbolInformation> = result
-                            .as_array()
-                            .map(|arr| {
+                        let symbols: Vec<omp_lsp::types::SymbolInformation> =
+                            result.as_array().map_or_default(|arr| {
                                 arr.iter()
                                     .filter_map(|v| serde_json::from_value(v.clone()).ok())
                                     .collect()
-                            })
-                            .unwrap_or_default();
+                            });
                         aggregated.extend(omp_lsp::utils::filter_workspace_symbols(
                             &symbols,
                             &normalized_query,
@@ -994,8 +992,7 @@ fn collect_workspace_files(cwd: &Path, file_types: &[String], max: usize) -> Vec
             }
             let ext = path
                 .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|e| e.to_string_lossy().to_lowercase());
             let matches = file_types.iter().any(|ft| {
                 let f = ft.to_lowercase();
                 f.trim_start_matches('.') == ext || f == name
@@ -1437,7 +1434,7 @@ impl LspTool {
                         uri.clone(),
                         Bucket {
                             primary_server: server_name.clone(),
-                            edits: edits.clone(),
+                            edits,
                             discarded: 0,
                             conflict_servers: Vec::new(),
                         },
@@ -1466,7 +1463,7 @@ impl LspTool {
                             }
                             bucket.discarded += discarded_old;
                             bucket.primary_server.clone_from(server_name);
-                            let mut merged = edits.clone();
+                            let mut merged = edits;
                             merged.extend(kept_old);
                             bucket.edits = merged;
                         } else {
@@ -1704,17 +1701,14 @@ impl LspTool {
 
         let def_locations = definition
             .ok()
-            .map(|r| diag::normalize_location_result(&r))
-            .unwrap_or_default();
+            .map_or_default(|r| diag::normalize_location_result(&r));
         let type_locations = type_definition
             .ok()
-            .map(|r| diag::normalize_location_result(&r))
-            .unwrap_or_default();
+            .map_or_default(|r| diag::normalize_location_result(&r));
         let hover_text = hover
             .ok()
             .and_then(|r| serde_json::from_value::<omp_lsp::types::Hover>(r).ok())
-            .map(|h| clean_hover_text(&omp_lsp::utils::extract_hover_text(&h.contents)))
-            .unwrap_or_default();
+            .map_or_default(|h| clean_hover_text(&omp_lsp::utils::extract_hover_text(&h.contents)));
         let ref_locations: Vec<omp_lsp::types::Location> = references
             .ok()
             .and_then(|r| r.as_array().cloned())
@@ -1893,14 +1887,12 @@ impl LspTool {
                             None,
                         )
                         .await?;
-                    let locations: Vec<omp_lsp::types::Location> = raw
-                        .as_array()
-                        .map(|arr| {
+                    let locations: Vec<omp_lsp::types::Location> =
+                        raw.as_array().map_or_default(|arr| {
                             arr.iter()
                                 .filter_map(|v| serde_json::from_value(v.clone()).ok())
                                 .collect()
-                        })
-                        .unwrap_or_default();
+                        });
                     if !project_aware || attempt == diag::REFERENCES_RETRY_COUNT {
                         result = Some(locations);
                         break;
@@ -2102,8 +2094,7 @@ impl LspTool {
         use omp_lsp::diagnostics as diag;
         let mut diagnostics = client
             .published_diagnostics(uri)
-            .map(|p| p.diagnostics)
-            .unwrap_or_default();
+            .map_or_default(|p| p.diagnostics);
         if reconciled_from_disk {
             let wait_cap = if project_aware {
                 diag::PROJECT_DIAGNOSTICS_WAIT_TIMEOUT_MS
@@ -2361,11 +2352,7 @@ fn symbol_icon(kind: u32) -> &'static str {
 fn format_document_symbol(symbol: &omp_lsp::types::DocumentSymbol, indent: usize) -> Vec<String> {
     let prefix = "  ".repeat(indent);
     let line = symbol.range.start.line + 1;
-    let detail = symbol
-        .detail
-        .as_deref()
-        .map(|d| format!(" {d}"))
-        .unwrap_or_default();
+    let detail = symbol.detail.as_deref().map_or_default(|d| format!(" {d}"));
     let mut out = vec![format!(
         "{}{} {}{detail} @ line {line}",
         prefix,

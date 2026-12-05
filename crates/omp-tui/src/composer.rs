@@ -639,7 +639,7 @@ mod tests {
         let rule = preview_lines(ComposerShape::Rule, 60, &theme, &st);
         // top rule, prompt, spacer, bar
         assert_eq!(rule.len(), 4, "{rule:?}");
-        assert!(plain(&rule[2]).is_empty());
+        assert_eq!(plain(&rule[2]), "");
         let borderless = preview_lines(ComposerShape::Borderless, 60, &theme, &st);
         assert_eq!(borderless.len(), 2, "{borderless:?}");
     }

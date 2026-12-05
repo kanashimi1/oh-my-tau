@@ -414,18 +414,16 @@ impl EvalBridge {
             }
         }
         if !not_found.is_empty() {
-            let mut available: Vec<String> = std::fs::read_dir(&dir)
-                .map(|rd| {
-                    rd.flatten()
-                        .filter_map(|e| {
-                            e.path()
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .map(ToOwned::to_owned)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut available: Vec<String> = std::fs::read_dir(&dir).map_or_default(|rd| {
+                rd.flatten()
+                    .filter_map(|e| {
+                        e.path()
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .map(ToOwned::to_owned)
+                    })
+                    .collect()
+            });
             available.sort();
             return Err(format!(
                 "output not found: {}; available: {}",

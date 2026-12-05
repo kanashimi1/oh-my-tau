@@ -465,6 +465,7 @@ fn none() -> CmdResult {
 /// instead of requiring an agent restart. The legacy page limit is deliberately
 /// below the current [`crate::paging::MAX_LIMIT`] so requests stay valid on
 /// both old and new agents.
+#[cfg(test)]
 pub const LEGACY_MAX_GET_MESSAGES_PAGE_SIZE: usize = 256;
 
 /// Versioned capability payload. `maxPageSize` is injected so tests (and the
@@ -491,6 +492,7 @@ fn capabilities_payload(max_get_messages_page_size: usize) -> Value {
 
 /// Payload a frontend should assume when `get_capabilities` fails (older
 /// detached agent that answers "Unknown command").
+#[cfg(test)]
 pub fn legacy_capabilities_payload() -> Value {
     let mut capabilities = capabilities_payload(LEGACY_MAX_GET_MESSAGES_PAGE_SIZE);
     capabilities["supportedProtocolVersions"] = json!([1]);

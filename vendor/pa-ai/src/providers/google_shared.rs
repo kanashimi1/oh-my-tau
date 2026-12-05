@@ -725,7 +725,10 @@ mod tests {
         assert_eq!(projected.get("required"), Some(&json!(["path"])));
         // Combiners and meta declarations are stripped; scalars elsewhere survive.
         assert!(props["union"].as_object().unwrap().is_empty());
-        assert!(props["flag"].get("type").and_then(Value::as_str) == Some("boolean"));
+        assert_eq!(
+            props["flag"].get("type").and_then(Value::as_str),
+            Some("boolean")
+        );
         assert!(projected.get("$defs").is_none());
         // A root without a type stays an object (tool parameters are object-shaped).
         let bare = normalize_schema_for_cca(&json!({"properties": {}}), true);

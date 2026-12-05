@@ -147,14 +147,12 @@ async fn cached_subdirs(root: PathBuf) -> Vec<PathBuf> {
     }
     let list_root = root.clone();
     let listed = tokio::task::spawn_blocking(move || {
-        std::fs::read_dir(&list_root)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
+        std::fs::read_dir(&list_root).map_or_default(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect::<Vec<_>>()
+        })
     })
     .await
     .ok()
@@ -468,15 +466,13 @@ pub fn browse(path: Option<&str>) -> Value {
         .or_else(home)
         .unwrap_or_else(|| PathBuf::from("/"));
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-    let mut dirs: Vec<String> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| !n.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut dirs: Vec<String> = std::fs::read_dir(&dir).map_or_default(|rd| {
+        rd.flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect()
+    });
     dirs.sort_by_key(|d| d.to_lowercase());
     json!({
         "path": dir.display().to_string(),
@@ -690,7 +686,7 @@ mod tests {
         // A header-less session: its row must still get the project cwd,
         // inherited from the dir's newest headed session.
         std::fs::write(
-            &proj_b.join("bare.jsonl"),
+            proj_b.join("bare.jsonl"),
             "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
         )
         .unwrap();

@@ -146,11 +146,7 @@ fn sites(cmd: &str) -> Vec<Site> {
 
 /// Is this /proc node part of the local omt fleet?
 fn node_is_fleet(info: &ProcInfo) -> bool {
-    let argv0 = info
-        .argv
-        .first()
-        .map(|a| base(a).to_string())
-        .unwrap_or_default();
+    let argv0 = info.argv.first().map_or_default(|a| base(a).to_string());
     if argv0 == "omt" || argv0 == "omp-rs" || info.comm == "omt" || info.comm == "omp-rs" {
         return true;
     }

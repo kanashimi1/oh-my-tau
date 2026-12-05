@@ -272,18 +272,16 @@ fn object_body(obj: &serde_json::Map<String, Value>, depth: usize) -> String {
     let required: Vec<&str> = obj
         .get("required")
         .and_then(Value::as_array)
-        .map(|req| req.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|req| req.iter().filter_map(Value::as_str).collect());
     let props: Vec<(String, &Value)> = obj
         .get("properties")
         .and_then(Value::as_object)
-        .map(|props| {
+        .map_or_default(|props| {
             let mut entries: Vec<(String, &Value)> =
                 props.iter().map(|(k, v)| (k.clone(), v)).collect();
             entries.sort_by(|a, b| a.0.cmp(&b.0));
             entries
-        })
-        .unwrap_or_default();
+        });
     let additional = obj.get("additionalProperties");
     let index: Option<String> = match additional {
         Some(Value::Bool(false)) | None => None,

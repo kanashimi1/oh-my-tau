@@ -44,7 +44,7 @@ impl Runtime {
         }
     }
 
-    /// bind_herdr_pane (hub only): Tau Desktop opened a Herdr view for this
+    /// `bind_herdr_pane` (hub only): Tau Desktop opened a Herdr view for this
     /// agent after it started, so from now on this agent's lifecycle reports
     /// hold that pane. The previous reporter (if any) is released first: one
     /// agent, one pane.

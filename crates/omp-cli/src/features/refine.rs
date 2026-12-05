@@ -1,5 +1,5 @@
 //! `/refine`: continual-harness refinement, ported from Prime Agent's
-//! `/refine` (PrimeIntellect prime-agent, pa-core `refinement/`) and adapted
+//! `/refine` (`PrimeIntellect` prime-agent, pa-core `refinement/`) and adapted
 //! to omt's desktop surface.
 //!
 //! The planner reviews the current trajectory and emits small, evidence-backed
@@ -16,6 +16,7 @@
 //! Usage: `/refine [instructions]`, `/refine list`, `/refine show <id>`,
 //! `/refine history`, `/refine rollback [id]`.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -170,13 +171,12 @@ fn load_history(dir: &std::path::Path) -> Vec<HistoryRecord> {
                 lines: v
                     .get("lines")
                     .and_then(Value::as_array)
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .filter_map(Value::as_str)
                             .map(str::to_owned)
                             .collect()
-                    })
-                    .unwrap_or_default(),
+                    }),
                 prior,
             })
         })
@@ -353,10 +353,10 @@ fn apply_edits(entries: &mut Vec<Entry>, edits: &[Edit], now_ms: u64) -> Vec<Str
                 if let Some(pos) = entries.iter().position(|x| x.id == e.id) {
                     let entry = &mut entries[pos];
                     if !e.title.is_empty() {
-                        entry.title = e.title.clone();
+                        entry.title.clone_from(&e.title);
                     }
                     if !e.content.is_empty() {
-                        entry.content = e.content.clone();
+                        entry.content.clone_from(&e.content);
                     }
                     entry.updated_ms = now_ms;
                     lines.push(format!(
@@ -421,14 +421,15 @@ pub fn harness_block(cwd: &std::path::Path, agent: &std::path::Path) -> Option<S
         if entries.is_empty() {
             continue;
         }
-        block.push_str(&format!("### {label}\n"));
+        let _ = writeln!(block, "### {label}");
         for e in entries {
-            block.push_str(&format!(
-                "- [{}] {} — {}\n",
+            let _ = writeln!(
+                block,
+                "- [{}] {} — {}",
                 e.kind,
                 e.title,
                 cap(&e.content, PROMPT_BLOCK_CONTENT_CAP)
-            ));
+            );
         }
     }
     Some(block.trim_end().to_owned())
@@ -513,6 +514,7 @@ fn handled() -> Outcome {
 }
 
 /// One refinement run: snapshot trajectory → planner → (confirm) → apply.
+#[allow(clippy::too_many_lines)]
 async fn run(rt: &Arc<Runtime>, instructions: Option<&str>, scope: Scope) -> Outcome {
     rt.wait_settled().await;
     let dir = scope.dir(&rt.cwd);
@@ -658,7 +660,7 @@ async fn run(rt: &Arc<Runtime>, instructions: Option<&str>, scope: Scope) -> Out
             "{}\n\n{}\n\n(expected: {})",
             proposal.summary, edit_lines, proposal.expected_outcome
         );
-        match crate::slash_extra::dialog::confirm(
+        if let Some(true) = crate::slash_extra::dialog::confirm(
             rt,
             &format!(
                 "Apply {} refinement edits ({})?",
@@ -669,16 +671,14 @@ async fn run(rt: &Arc<Runtime>, instructions: Option<&str>, scope: Scope) -> Out
         )
         .await
         {
-            Some(true) => {}
-            _ => {
-                output(rt, "refine: proposal discarded.");
-                return handled();
-            }
+        } else {
+            output(rt, "refine: proposal discarded.");
+            return handled();
         }
     }
 
     let now = pa_agent::now_ms().cast_unsigned();
-    let rec_id = format!("r{:x}", now);
+    let rec_id = format!("r{now:x}");
     let mut entries = own.clone();
     let lines = apply_edits(&mut entries, &proposal.edits, now);
     if let Err(e) = save_entries(&dir, &entries) {
@@ -725,6 +725,7 @@ async fn run(rt: &Arc<Runtime>, instructions: Option<&str>, scope: Scope) -> Out
 }
 
 /// `/refine list`: interactive picker over both stores (text fallback).
+#[allow(clippy::too_many_lines)]
 async fn list_cmd(rt: &Arc<Runtime>) -> Outcome {
     let project = load_entries(&Scope::Project.dir(&rt.cwd));
     let global = load_entries(&Scope::Global.dir(&rt.cwd));
@@ -739,13 +740,14 @@ async fn list_cmd(rt: &Arc<Runtime>) -> Outcome {
         let mut text = String::from("harness entries:\n");
         for (label, entries) in [("project", &project), ("global", &global)] {
             for e in entries {
-                text.push_str(&format!(
-                    "[{label}] #{} [{}] «{}»: {}\n",
+                let _ = writeln!(
+                    text,
+                    "[{label}] #{} [{}] «{}»: {}",
                     e.id,
                     e.kind,
                     e.title,
                     cap(&e.content, 120)
-                ));
+                );
             }
         }
         output(rt, text.trim_end());
@@ -828,7 +830,7 @@ async fn list_cmd(rt: &Arc<Runtime>) -> Outcome {
                 }
                 let now = pa_agent::now_ms().cast_unsigned();
                 let rec = HistoryRecord {
-                    id: format!("r{:x}", now),
+                    id: format!("r{now:x}"),
                     ts_ms: now,
                     scope,
                     summary: format!("manual delete #{id} «{title}»"),
@@ -876,11 +878,11 @@ fn history_cmd(rt: &Runtime) {
         if history.is_empty() {
             continue;
         }
-        text.push_str(&format!("{}:\n", scope.label()));
+        let _ = writeln!(text, "{}:", scope.label());
         for r in history.iter().rev() {
-            text.push_str(&format!("  {} — {}\n", r.id, r.summary));
+            let _ = writeln!(text, "  {} — {}", r.id, r.summary);
             for line in &r.lines {
-                text.push_str(&format!("    {line}\n"));
+                let _ = writeln!(text, "    {line}");
             }
         }
     }
@@ -914,7 +916,7 @@ fn rollback_cmd(rt: &Runtime, id: Option<&str>) -> Outcome {
         let _ = append_history(
             &dir,
             &HistoryRecord {
-                id: format!("r{:x}", now),
+                id: format!("r{now:x}"),
                 ts_ms: now,
                 scope,
                 summary: format!("rollback of {} ({})", record.id, record.summary),
@@ -1037,7 +1039,7 @@ mod tests {
         .expect("history");
         let history = load_history(&dir);
         assert_eq!(history.len(), 1);
-        assert!(history[0].prior.is_empty());
+        assert_eq!(history[0].prior, [] as [Entry; 0]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

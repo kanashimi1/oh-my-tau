@@ -1460,9 +1460,9 @@ fn git_repo_relative(path: &Path) -> Option<String> {
             let rel = path.strip_prefix(anchor).ok()?;
             return Some(rel.to_string_lossy().replace('\\', "/"));
         }
-        match anchor.parent() {
-            Some(parent) => anchor = parent,
-            None => return None,
+        {
+            let parent = anchor.parent()?;
+            anchor = parent;
         }
     }
 }
@@ -2359,9 +2359,10 @@ pub(crate) mod tests {
             std::fs::create_dir_all(repo.path().join(".git")).unwrap();
             let file = repo.path().join("lib.rs");
             std::fs::write(&file, "x").unwrap();
-            assert!(claims_check_files(std::slice::from_ref(&file))
-                .await
-                .is_empty());
+            assert_eq!(
+                claims_check_files(std::slice::from_ref(&file)).await,
+                [] as [std::string::String; 0]
+            );
             claims_note_writes(std::slice::from_ref(&file));
         })
         .await;

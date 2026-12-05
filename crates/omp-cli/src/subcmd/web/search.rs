@@ -53,9 +53,10 @@ pub async fn api(req: Request<Incoming>) -> Response<Body> {
             &json!({"sessions": [], "messages": [], "files": []}),
         );
     };
-    let cwd = query_param(&req, "cwd")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let cwd = query_param(&req, "cwd").map_or_else(
+        || std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        PathBuf::from,
+    );
     let needle = q.to_lowercase();
     let result = tokio::task::spawn_blocking(move || search(&cwd, &needle)).await;
     match result {
@@ -137,7 +138,7 @@ fn content_text(content: &Value) -> Option<String> {
 }
 
 /// Session files under one store dir, newest first.
-fn jsonl_files(dir: &Option<PathBuf>) -> Vec<PathBuf> {
+fn jsonl_files(dir: Option<&Path>) -> Vec<PathBuf> {
     let Some(dir) = dir else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -259,7 +260,10 @@ fn search(cwd: &Path, needle: &str) -> Value {
         crate::persist::ts_sessions_dir(cwd),
     ];
     'stores: for dir in stores {
-        for path in jsonl_files(&dir).into_iter().take(MAX_SESSION_FILES) {
+        for path in jsonl_files(dir.as_deref())
+            .into_iter()
+            .take(MAX_SESSION_FILES)
+        {
             if sessions.len() >= MAX_RESULTS && messages.len() >= MAX_RESULTS {
                 break 'stores;
             }
@@ -267,8 +271,7 @@ fn search(cwd: &Path, needle: &str) -> Value {
             let title = title.unwrap_or_default();
             let id = id.unwrap_or_else(|| {
                 path.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|s| s.to_string_lossy().into_owned())
             });
             let title_hit = title.to_lowercase().contains(needle);
             let id_hit = id.to_lowercase().contains(needle);

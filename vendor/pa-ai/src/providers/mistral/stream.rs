@@ -571,13 +571,12 @@ impl MistralStreamState {
                         let delta_text = item
                             .get("thinking")
                             .and_then(Value::as_array)
-                            .map(|parts| {
+                            .map_or_default(|parts| {
                                 parts
                                     .iter()
                                     .filter_map(|part| part.get("text").and_then(Value::as_str))
                                     .collect::<String>()
-                            })
-                            .unwrap_or_default();
+                            });
                         let thinking_delta = sanitize_surrogates(&delta_text);
                         if thinking_delta.is_empty() {
                             continue;
@@ -652,14 +651,14 @@ impl MistralStreamState {
                         .unwrap_or_default()
                         .to_string();
                     output.content.push(AssistantContent::ToolCall(ToolCall {
-                        id: call_id.clone(),
+                        id: call_id,
                         name,
                         arguments: Map::default(),
                         thought_signature: None,
                         rest: Map::default(),
                     }));
                     let index = output.content.len() - 1;
-                    self.tool_blocks_by_key.insert(key.clone(), index);
+                    self.tool_blocks_by_key.insert(key, index);
                     writer.push(AssistantMessageEvent::ToolcallStart {
                         content_index: index as u64,
                         partial: output.clone(),

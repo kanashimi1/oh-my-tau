@@ -523,7 +523,7 @@ fn diagnostics_lines(result: &Value, width: usize, theme: &Theme) -> Vec<Line<'s
         .get("details")
         .and_then(|d| d.get("diagnostics"))
         .and_then(Value::as_array)
-        .map(|diags| {
+        .map_or_default(|diags| {
             diags
                 .iter()
                 .filter_map(Value::as_str)
@@ -535,7 +535,6 @@ fn diagnostics_lines(result: &Value, width: usize, theme: &Theme) -> Vec<Line<'s
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Multi-file result rows from `details.perFileResults`
@@ -627,7 +626,7 @@ pub fn build_card_lines(
         }
         Phase::Error => {
             border_token = "error";
-            let text = result.map(result_text).unwrap_or_default();
+            let text = result.map_or_default(result_text);
             if text.is_empty() {
                 body.push(Line::from(Span::styled(
                     "  Unknown error",

@@ -321,8 +321,7 @@ impl ActiveDialog {
                 let questions = params
                     .get("questions")
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Question::from_value).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|a| a.iter().filter_map(Question::from_value).collect());
                 DialogKind::Ask {
                     questions,
                     answers: Vec::new(),
@@ -1448,8 +1447,14 @@ mod tests {
         let expired = ui.poll_deadlines(Instant::now() + Duration::from_secs(1));
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].0, "t1");
-        assert!(expired[0].1.get("cancelled").and_then(Value::as_bool) == Some(true));
-        assert!(expired[0].1.get("timedOut").and_then(Value::as_bool) == Some(true));
+        assert_eq!(
+            expired[0].1.get("cancelled").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            expired[0].1.get("timedOut").and_then(Value::as_bool),
+            Some(true)
+        );
         // The next queued dialog is now active.
         assert_eq!(ui.head().map(|r| r.id.as_str()), Some("t2"));
     }
@@ -1458,9 +1463,10 @@ mod tests {
     fn a_dialog_without_deadline_survives_deadline_polls_and_keeps_taking_keys() {
         let mut ui = ExtensionUi::new();
         ui.push(&json!({"type":"extension_ui_request","id":"i1","method":"input","title":"Key"}));
-        assert!(ui
-            .poll_deadlines(Instant::now() + Duration::from_mins(1))
-            .is_empty());
+        assert_eq!(
+            ui.poll_deadlines(Instant::now() + Duration::from_mins(1)),
+            [] as [(std::string::String, serde_json::Value); 0]
+        );
         assert!(
             ui.is_active(),
             "an unexpired poll must not drop the active dialog"

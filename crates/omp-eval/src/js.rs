@@ -67,13 +67,11 @@ fn resolve_runtime(runtime: &str) -> io::Result<String> {
     if runtime.contains('/') {
         return Ok(runtime.to_owned());
     }
-    let mut candidates: Vec<PathBuf> = std::env::var("PATH")
-        .map(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join(runtime))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut candidates: Vec<PathBuf> = std::env::var("PATH").map_or_default(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(runtime))
+            .collect()
+    });
     if let Ok(dir) = std::env::var("BUN_INSTALL") {
         candidates.push(Path::new(&dir).join("bin").join(runtime));
     }

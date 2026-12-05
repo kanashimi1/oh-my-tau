@@ -1092,7 +1092,7 @@ mod reader_tests {
         assert!(
             matches!(read_frame_line(&mut reader, &mut buf, 64), Ok(LineRead::Oversize(n)) if n > 500)
         );
-        assert!(buf.is_empty());
+        assert_eq!(buf, [] as [u8; 0]);
         assert_eq!(
             read_frame_line(&mut reader, &mut buf, 64).unwrap(),
             LineRead::Eof
