@@ -5,14 +5,14 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use crate::scorer::ModelPaths;
+use crate::scorer::{JudgeBackend, ModelPaths};
 
 /// The single question every `ctx_policy` record carries (also read by the Python dataset builder).
 pub const QUESTIONS: &str = include_str!("policy_questions.json");
 
-/// Loaded policy head. Talks to the shared judge daemon ([`crate::shared`]); not `Sync`.
+/// Loaded policy head: shared daemon on Unix, in-process ONNX elsewhere.
 pub struct PolicyScorer {
-    judge: crate::shared::Client,
+    judge: JudgeBackend,
     questions: Value,
 }
 
@@ -20,7 +20,7 @@ impl PolicyScorer {
     /// # Errors
     /// Missing/invalid checkpoint or ONNX file.
     pub fn load(paths: &ModelPaths) -> Result<Self> {
-        let judge = crate::shared::Client::connect(paths).with_context(|| {
+        let judge = paths.load_judge().with_context(|| {
             format!(
                 "load laya policy (ckpt {}, onnx {})",
                 paths.ckpt.display(),

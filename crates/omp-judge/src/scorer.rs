@@ -60,9 +60,27 @@ impl Scores {
     }
 }
 
-/// Loaded judge. Talks to the shared judge daemon ([`crate::shared`]); use from one thread.
+#[cfg(not(unix))]
+pub(crate) use crate::onnx::Judge as JudgeBackend;
+#[cfg(unix)]
+pub(crate) use crate::shared::Client as JudgeBackend;
+
+impl ModelPaths {
+    pub(crate) fn load_judge(&self) -> Result<JudgeBackend> {
+        #[cfg(unix)]
+        {
+            JudgeBackend::connect(self)
+        }
+        #[cfg(not(unix))]
+        {
+            JudgeBackend::load(&self.ckpt, &self.onnx, self.threads.max(1))
+        }
+    }
+}
+
+/// Loaded judge: shared daemon on Unix, in-process ONNX elsewhere.
 pub struct Scorer {
-    judge: crate::shared::Client,
+    judge: JudgeBackend,
     questions: Value,
 }
 
@@ -70,7 +88,7 @@ impl Scorer {
     /// # Errors
     /// Missing/invalid checkpoint or ONNX file.
     pub fn load(paths: &ModelPaths) -> Result<Self> {
-        let judge = crate::shared::Client::connect(paths).with_context(|| {
+        let judge = paths.load_judge().with_context(|| {
             format!(
                 "load laya judge (ckpt {}, onnx {})",
                 paths.ckpt.display(),

@@ -15,6 +15,7 @@ pub mod gc;
 pub mod hub;
 pub mod hub_mcp;
 pub mod judge_sessions;
+#[cfg(unix)]
 pub mod laya_serve;
 pub mod login;
 pub mod models;
@@ -65,7 +66,12 @@ pub fn run(name: &str, args: &[String]) -> anyhow::Result<i32> {
         "gc" => gc::run(args),
         "export" => export::run(args),
         "judge-sessions" => judge_sessions::run(args),
+        #[cfg(unix)]
         "laya-serve" => laya_serve::run(args),
+        #[cfg(not(unix))]
+        "laya-serve" => {
+            anyhow::bail!("laya-serve requires Unix; Laya runs in-process on this platform")
+        }
         "login" => login::run_login(args),
         "logout" => login::run_logout(args),
         "collab" => collab::run(args),
